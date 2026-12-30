@@ -202,7 +202,11 @@ impl CciPart {
         let start = u64::from(entry & 0x7FFF_FFFF) << self.shift;
         let end = u64::from(*self.index.get(sector as usize + 1)? & 0x7FFF_FFFF) << self.shift;
         let span = usize::try_from(end.checked_sub(start)?).ok()?;
-        if span == 0 || span > Cci::SECTOR + 4 { return None; }
+        // LZ4's worst-case encoded size can exceed the uncompressed sector.
+        // Include the padding-count byte and alignment, but keep reads bounded.
+        let alignment = 1usize << self.shift;
+        let max_block = Cci::SECTOR + Cci::SECTOR / 255 + 16;
+        if start < 32 || span == 0 || span > max_block + alignment { return None; }
         let mut stored = vec![0; span];
         self.file.seek(SeekFrom::Start(start)).ok()?;
         self.file.read_exact(&mut stored).ok()?;
@@ -210,6 +214,7 @@ impl CciPart {
             return (span == Cci::SECTOR).then_some(stored);
         }
         let padding = usize::from(stored[0]);
+        if padding >= alignment { return None; }
         let block = stored.get(1..span.checked_sub(padding)?)?;
         let sector = lz4_block(block, Cci::SECTOR)?;
         (sector.len() == Cci::SECTOR).then_some(sector)
