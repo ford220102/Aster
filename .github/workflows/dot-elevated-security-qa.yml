@@ -62,7 +62,7 @@ jobs:
           # Cargo audit skips path packages such as the tested GLib backport. Verify
           # every source byte and separately audit its original registry identity,
           # preserving the upstream RUSTSEC-2024-0429 warning and yanked policy.
-          python -B -m unittest discover -s .github/scripts/aster-security -p test_audit_glib_provenance.py -v
+          python -B -m unittest discover -s .github/scripts/aster-security -p 'test_*.py' -v
           if ($LASTEXITCODE -ne 0) { throw 'GLib provenance self-tests failed' }
           $mirror = Join-Path $env:RUNNER_TEMP 'aster-glib-provenance.lock'
           python -B .github/scripts/aster-security/audit_glib_provenance.py --vendor src-tauri/vendor/glib-0.18.5 --lock src-tauri/Cargo.lock --output "$mirror"
