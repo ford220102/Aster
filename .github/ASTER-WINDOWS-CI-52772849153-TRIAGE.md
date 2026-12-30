@@ -42,9 +42,27 @@ Date: 2026-12-30. This is diagnostic evidence, not release approval.
 | Linked folders | `directory_and_file_exceptions_reconcile_by_path_segments` | Uppercase exclusion failed to match file; verify canonical path segments and case-insensitive Windows behavior. |
 | Linked folders | `steam_folders_use_the_installed_title_and_skip_launch_helpers_and_transfers` | Managed Steam install was added again; verify canonical install-folder matching and skip policy. |
 
-The two source-level test corrections above require a real rerun.
-The other eleven remain FAIL/UNQUALIFIED. Never hide them via
-`#[ignore]`, test filters, unconditional return, forced success
+## Candidate fixes prepared but NOT YET TESTED
+
+- `failure.rs`: permit numeric characters in published dotted diagnostic
+  codes (including `rpcs3`); retain uniqueness and stable identifiers.
+- `in_game.rs`: assert omission of the exact JSON `own` key, not absence
+  of the substring from another field such as `known`.
+- `emulator_bios.rs`: construct and clean up fixture paths consistently
+  using the same actual Windows temp-directory identity, avoiding
+  `RUNNER~1` vs `runneradmin` alias mismatches. This is test-only.
+- `linked_folders.rs`: standardize the test fixture's initial Windows
+  temp path, preserving production containment/security checks.
+- `azahar_video.rs`: compare actual parsed Qt INI controls rather than
+  exact whitespace around `=`, retaining original SDL2/SDL3 values.
+
+The changes above address *possible* causes of 8 of the 13 failing
+cases, but **zero of those 8 is independently marked PASS** until
+the full real Windows run confirms them. The 5 still requiring
+targeted investigation are CCI title detection, native emulator
+settings, missing-ROM pruning, Windows desktop/game mode, and
+DWM launch-curtain geometry. Never hide remaining failures via
+`#[ignore]`, test filters, unconditional returns, forced success
 or weakened security.
 
 ## Upstream review, not an instruction to submit
