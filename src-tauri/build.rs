@@ -46,6 +46,7 @@ fn game_library_32() {
     // placeholder fallback so Windows x64 Rust unit tests remain possible.
     // PROFILE is also "release" when a release-profile Rust test is built.
     // The explicit override gates QA packaging regardless of the Cargo profile.
+    // Both helpers are required together to avoid embedding a partially built pair.
     let required = (windows_target && std::env::var("PROFILE").as_deref() == Ok("release"))
         || std::env::var("ASTER_REQUIRE_32BIT").as_deref() == Ok("1");
     let build = |to: &std::path::Path, what: &[&str]| -> bool {
