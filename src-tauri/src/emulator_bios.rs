@@ -2585,8 +2585,13 @@ mod tests {
     impl Fixture {
         fn new() -> Self {
             let id = COPY_ID.fetch_add(1, Ordering::Relaxed);
-            let root =
-                std::env::temp_dir().join(format!("aster-bios-test-{}-{id}", std::process::id()));
+            // The Windows runner may expose TEMP as RUNNER~1 while filesystem
+            // canonicalization returns runneradmin. Construct both the fixture
+            // and its expected files under one actual long-path identity.
+            let temp = PathBuf::from(crate::library::real_path(
+                &std::env::temp_dir().to_string_lossy()
+            ));
+            let root = temp.join(format!("aster-bios-test-{}-{id}", std::process::id()));
             fs::create_dir(&root).unwrap();
             Self(root)
         }
@@ -2601,7 +2606,10 @@ mod tests {
 
     impl Drop for Fixture {
         fn drop(&mut self) {
-            if self.0.parent() == Some(std::env::temp_dir().as_path()) {
+            let temp = PathBuf::from(crate::library::real_path(
+                &std::env::temp_dir().to_string_lossy()
+            ));
+            if self.0.parent() == Some(temp.as_path()) {
                 let _ = fs::remove_dir_all(&self.0);
             }
         }
