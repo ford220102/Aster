@@ -7,7 +7,13 @@
 //! files Aster holds open), and restarts afterwards with `restart`, in the mode it is in.
 
 use serde::{Deserialize, Serialize};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+use reqwest::Url;
+
+const MAX_SETUP_BYTES: u64 = 2 * 1024 * 1024 * 1024;
+const MAX_RELEASE_BYTES: u64 = 2 * 1024 * 1024;
+static INSTALLING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 const REPOSITORY: &str = "LoZazaMastro/Aster";
 pub const RELAUNCH: &str = "--relaunch-after";
@@ -101,6 +107,45 @@ fn setup_asset(assets: &[GithubAsset]) -> Option<&GithubAsset> {
     assets.iter().find(installer)
 }
 
+fn https_origin(url: &Url, host: &str) -> bool {
+    url.scheme() == "https" && url.host_str() == Some(host)
+        && url.username().is_empty() && url.password().is_none()
+        && url.port_or_known_default() == Some(443)
+}
+
+fn published_setup_url(url: &Url) -> bool {
+    if !https_origin(url, "github.com") || url.query().is_some() || url.fragment().is_some() { return false; }
+    let Some(parts) = url.path_segments().map(|parts| parts.collect::<Vec<_>>()) else { return false; };
+    parts.len() == 6 && parts[0].eq_ignore_ascii_case("LoZazaMastro") && parts[1].eq_ignore_ascii_case("Aster")
+        && parts[2] == "releases" && parts[3] == "download" && !parts[4].is_empty() && !parts[5].is_empty()
+}
+
+fn download_redirect(url: &Url) -> bool {
+    published_setup_url(url) || ["release-assets.githubusercontent.com", "objects.githubusercontent.com",
+        "github-releases.githubusercontent.com"].iter().any(|host| https_origin(url, host))
+}
+
+fn valid_release(release: &Release) -> bool {
+    (1..=MAX_SETUP_BYTES).contains(&release.size)
+        && release.sha256.as_deref().is_some_and(|hash| hash.len() == 64 && hash.bytes().all(|b| b.is_ascii_hexdigit()))
+        && Url::parse(&release.url).is_ok_and(|url| published_setup_url(&url))
+}
+
+/// A UI snapshot is not the authority for an elevated installation. Install only the currently
+/// published release, rechecked over HTTPS in the native process. A changed release asks for a fresh check.
+fn confirmed_release(requested: &Release, latest: Option<Release>, current: &str) -> Result<Release, String> {
+    let release = latest.ok_or(INSTALL_ERROR)?;
+    if !newer(&release.version, current) || !valid_release(&release) || requested.version != release.version
+        || requested.url != release.url || requested.size != release.size || requested.sha256 != release.sha256 {
+        return Err(INSTALL_ERROR.into());
+    }
+    Ok(release)
+}
+
+fn bounded_total(received: u64, chunk: usize, limit: u64) -> Option<u64> {
+    received.checked_add(u64::try_from(chunk).ok()?).filter(|&next| next <= limit)
+}
+
 fn release_from(github: GithubRelease) -> Result<Option<Release>, String> {
     if github.draft || github.prerelease { return Ok(None); }
     let Some(version) = version_parts(&github.tag_name) else { return Ok(None) };
@@ -108,27 +153,35 @@ fn release_from(github: GithubRelease) -> Result<Option<Release>, String> {
     let sha256 = asset.digest.as_deref().and_then(|digest| digest.strip_prefix("sha256:"))
         .filter(|hex| hex.len() == 64 && hex.chars().all(|c| c.is_ascii_hexdigit()))
         .map(str::to_ascii_lowercase);
-    Ok(Some(Release {
+    let release = Release {
         version: format!("{}.{}.{}", version[0], version[1], version[2]),
         notes: github.body.unwrap_or_default(),
         published: github.published_at,
         url: asset.browser_download_url.clone(),
         size: asset.size,
         sha256,
-    }))
+    };
+    if !valid_release(&release) { return Err(DAMAGED.into()); }
+    Ok(Some(release))
 }
 
-fn client(version: &str) -> reqwest::Client {
+fn client(version: &str, download: bool) -> Result<reqwest::Client, String> {
     reqwest::Client::builder()
         .user_agent(format!("Aster/{version} (game launcher; +https://github.com/{REPOSITORY})"))
-        .connect_timeout(std::time::Duration::from_secs(10))
-        .build()
-        .unwrap_or_default()
+        .https_only(true)
+        .connect_timeout(Duration::from_secs(10))
+        .read_timeout(Duration::from_secs(45))
+        .redirect(reqwest::redirect::Policy::custom(move |attempt| {
+            let url = attempt.url();
+            let allowed = if download { download_redirect(url) } else { https_origin(url, "api.github.com") };
+            if allowed && attempt.previous().len() < 5 { attempt.follow() } else { attempt.stop() }
+        }))
+        .build().map_err(|_| (if download { DOWNLOAD_ERROR } else { CHECK_ERROR }).to_owned())
 }
 
 pub async fn check(current: String) -> Result<UpdateCheck, String> {
     let address = format!("https://api.github.com/repos/{REPOSITORY}/releases/latest");
-    let response = client(&current).get(address).header("Accept", "application/vnd.github+json")
+    let mut response = client(&current, false)?.get(address).header("Accept", "application/vnd.github+json")
         .timeout(std::time::Duration::from_secs(15)).send().await
         .map_err(|error| { crate::log::warn(&format!("aster update: check failed: {error}")); CHECK_ERROR.to_owned() })?;
     // No release published yet: nothing to offer.
@@ -137,7 +190,13 @@ pub async fn check(current: String) -> Result<UpdateCheck, String> {
         crate::log::warn(&format!("aster update: GitHub answered {}", response.status()));
         return Err(CHECK_ERROR.into());
     }
-    let github: GithubRelease = response.json().await.map_err(|_| CHECK_ERROR.to_owned())?;
+    if response.content_length().is_some_and(|size| size > MAX_RELEASE_BYTES) { return Err(CHECK_ERROR.into()); }
+    let mut body = Vec::new();
+    while let Some(chunk) = response.chunk().await.map_err(|_| CHECK_ERROR.to_owned())? {
+        bounded_total(body.len() as u64, chunk.len(), MAX_RELEASE_BYTES).ok_or(CHECK_ERROR)?;
+        body.extend_from_slice(&chunk);
+    }
+    let github: GithubRelease = serde_json::from_slice(&body).map_err(|_| CHECK_ERROR.to_owned())?;
     let release = release_from(github)?.filter(|release| newer(&release.version, &current));
     Ok(UpdateCheck { current, release })
 }
@@ -146,63 +205,132 @@ fn updates_folder() -> PathBuf {
     crate::paths::get().cache().join("Updates")
 }
 
-/// Downloads the setup of `release` into Cache\Updates, reporting 0..=1. The file is checked against the size
-/// and digest GitHub gave; a damaged copy is removed.
-async fn download(release: &Release, current: &str, progress: impl Fn(f64)) -> Result<PathBuf, String> {
+/// A fresh, uniquely named directory for one update. Never purge another attempt's files.
+struct Staging(PathBuf);
+impl Staging {
+    fn create(root: &Path) -> Result<Self, String> {
+        use crate::emulators::rom_discovery::plain_path;
+        if !root.is_absolute() || root.components().any(|part| matches!(part, std::path::Component::ParentDir)) {
+            return Err(DOWNLOAD_ERROR.into());
+        }
+        let ancestors: Vec<_> = root.ancestors().collect();
+        for path in ancestors.into_iter().rev() {
+            match std::fs::symlink_metadata(path) {
+                Ok(_) if plain_path(path) && path.is_dir() => {}
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                    std::fs::create_dir(path).map_err(|_| DOWNLOAD_ERROR)?;
+                }
+                _ => return Err(DOWNLOAD_ERROR.into()),
+            }
+        }
+        if !root.ancestors().all(|path| plain_path(path) && path.is_dir()) {
+            return Err(DOWNLOAD_ERROR.into());
+        }
+        let mut nonce = [0; 16];
+        getrandom::getrandom(&mut nonce).map_err(|_| DOWNLOAD_ERROR)?;
+        let folder = root.join(format!("update-{:032x}", u128::from_le_bytes(nonce)));
+        std::fs::create_dir(&folder).map_err(|_| DOWNLOAD_ERROR)?;
+        Ok(Self(folder))
+    }
+}
+impl Drop for Staging {
+    fn drop(&mut self) {
+        use crate::emulators::rom_discovery::plain_path;
+        if !self.0.ancestors().all(|path| plain_path(path) && path.is_dir()) { return; }
+        for name in ["Aster-Setup.exe", "Aster-Setup.part", "install-progress.txt"] {
+            let path = self.0.join(name);
+            if plain_path(&path) && path.is_file() { let _ = std::fs::remove_file(path); }
+        }
+        let _ = std::fs::remove_dir(&self.0);
+    }
+}
+
+/// Download only the native-verified release, refusing oversized data before writing it.
+async fn download(release: &Release, current: &str, folder: &Path, progress: impl Fn(f64)) -> Result<PathBuf, String> {
     use futures::StreamExt;
     use sha2::{Digest, Sha256};
     use tokio::io::AsyncWriteExt;
-    let folder = updates_folder();
-    tokio::fs::create_dir_all(&folder).await.map_err(|_| DOWNLOAD_ERROR.to_owned())?;
-    // Earlier downloads are of no use any more.
-    if let Ok(mut entries) = tokio::fs::read_dir(&folder).await {
-        while let Ok(Some(entry)) = entries.next_entry().await { let _ = tokio::fs::remove_file(entry.path()).await; }
-    }
-    let target = folder.join(format!("Aster-Setup-{}.exe", release.version));
+    if !valid_release(release) { return Err(DAMAGED.into()); }
+    let target = folder.join("Aster-Setup.exe");
     let partial = target.with_extension("part");
-    let response = client(current).get(&release.url).send().await
+    let response = client(current, true)?.get(&release.url).timeout(Duration::from_secs(60 * 60)).send().await
         .and_then(reqwest::Response::error_for_status)
-        .map_err(|error| { crate::log::warn(&format!("aster update: download failed: {error}")); DOWNLOAD_ERROR.to_owned() })?;
-    let total = response.content_length().unwrap_or(release.size).max(1);
-    let mut file = tokio::fs::File::create(&partial).await.map_err(|_| DOWNLOAD_ERROR.to_owned())?;
+        .map_err(|error| { crate::log::warn(&format!("aster update: download failed: {}", error.without_url())); DOWNLOAD_ERROR.to_owned() })?;
+    if !response.status().is_success() || !download_redirect(response.url())
+        || response.content_length().is_some_and(|size| size != release.size) {
+        return Err(DAMAGED.into());
+    }
+    let mut file = tokio::fs::OpenOptions::new().write(true).create_new(true).open(&partial).await.map_err(|_| DOWNLOAD_ERROR)?;
     let mut hash = Sha256::new();
     let mut received = 0u64;
     let mut stream = response.bytes_stream();
     while let Some(chunk) = stream.next().await {
-        let chunk = chunk.map_err(|error| { crate::log::warn(&format!("aster update: download broke off: {error}")); DOWNLOAD_ERROR.to_owned() })?;
+        let chunk = chunk.map_err(|error| { crate::log::warn(&format!("aster update: download broke off: {}", error.without_url())); DOWNLOAD_ERROR.to_owned() })?;
+        received = bounded_total(received, chunk.len(), release.size).ok_or(DAMAGED)?;
         hash.update(&chunk);
-        file.write_all(&chunk).await.map_err(|_| DOWNLOAD_ERROR.to_owned())?;
-        received += chunk.len() as u64;
-        progress((received as f64 / total as f64).min(1.0));
+        file.write_all(&chunk).await.map_err(|_| DOWNLOAD_ERROR)?;
+        progress(received as f64 / release.size as f64);
     }
-    file.flush().await.map_err(|_| DOWNLOAD_ERROR.to_owned())?;
+    file.flush().await.map_err(|_| DOWNLOAD_ERROR)?;
     drop(file);
-    let digest = hash.finalize().iter().map(|byte| format!("{byte:02x}")).collect::<String>();
-    // A setup GitHub publishes without its SHA-256 is never run: the size alone proves nothing.
-    let intact = received == release.size && release.sha256.as_deref().is_some_and(|expected| expected == digest);
-    if !intact {
-        crate::log::warn(&format!("aster update: download rejected, {received} of {} bytes, digest match {}",
-            release.size, release.sha256.as_deref().map_or("not published".into(), |expected| (expected == digest).to_string())));
-        let _ = tokio::fs::remove_file(&partial).await;
+    let digest = format!("{:x}", hash.finalize());
+    if received != release.size || release.sha256.as_deref() != Some(digest.as_str()) {
         return Err(DAMAGED.into());
     }
-    tokio::fs::rename(&partial, &target).await.map_err(|_| DOWNLOAD_ERROR.to_owned())?;
+    tokio::fs::rename(&partial, &target).await.map_err(|_| DOWNLOAD_ERROR)?;
     Ok(target)
+}
+
+/// Reopen and verify the actual executable just before starting it. On Windows hold a read-only
+/// handle that denies write/delete sharing while setup runs. This does not replace publisher signing.
+fn verified_setup(setup: &Path, size: u64, expected: &str) -> Result<std::fs::File, String> {
+    use crate::emulators::rom_discovery::plain_path;
+    use sha2::{Digest, Sha256};
+    use std::io::Read;
+    if !(1..=MAX_SETUP_BYTES).contains(&size) || !setup.ancestors().skip(1).all(|p| plain_path(p) && p.is_dir())
+        || !plain_path(setup) || !setup.is_file() { return Err(DAMAGED.into()); }
+    let mut options = std::fs::OpenOptions::new();
+    options.read(true);
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        options.share_mode(windows_sys::Win32::Storage::FileSystem::FILE_SHARE_READ);
+    }
+    let mut file = options.open(setup).map_err(|_| DAMAGED)?;
+    if !file.metadata().is_ok_and(|meta| meta.is_file() && meta.len() == size) { return Err(DAMAGED.into()); }
+    let mut reader = (&mut file).take(size + 1);
+    let mut hash = Sha256::new();
+    let mut buffer = vec![0; 128 * 1024];
+    loop {
+        let read = reader.read(&mut buffer).map_err(|_| DAMAGED)?;
+        if read == 0 { break; }
+        hash.update(&buffer[..read]);
+    }
+    if reader.limit() != 1 || format!("{:x}", hash.finalize()) != expected { return Err(DAMAGED.into()); }
+    drop(reader);
+    Ok(file)
 }
 
 /// Share of the bar given to the download; the installation fills the rest.
 const DOWNLOAD_SHARE: f64 = 0.6;
 
 pub async fn install(release: Release, current: String, events: tauri::ipc::Channel<UpdateEvent>) -> Result<(), String> {
-    if !newer(&release.version, &current) { return Err(INSTALL_ERROR.into()); }
+    let lock = INSTALLING.try_lock().map_err(|_| INSTALL_ERROR)?;
+    let latest = check(current.clone()).await?.release;
+    let release = confirmed_release(&release, latest, &current)?;
+    let staging = Staging::create(&updates_folder())?;
     let report = |share: f64| { let _ = events.send(UpdateEvent::Progress { share }); };
     report(0.0);
-    let setup = download(&release, &current, |share| report(share * DOWNLOAD_SHARE)).await?;
+    let setup = download(&release, &current, &staging.0, |share| report(share * DOWNLOAD_SHARE)).await?;
     let _ = events.send(UpdateEvent::Installing);
     crate::log::info(&format!("aster update: installing {}", release.version));
-    let progress = updates_folder().join("install-progress.txt");
+    let progress = staging.0.join("install-progress.txt");
+    let (size, digest) = (release.size, release.sha256.clone().ok_or(DAMAGED)?);
     let events_for_install = events.clone();
     let result = tauri::async_runtime::spawn_blocking(move || {
+        let _lock = lock;
+        let _staging = staging;
+        let _verified = verified_setup(&setup, size, &digest)?;
         native::run_setup(&setup, &progress, |percent| {
             let _ = events_for_install.send(UpdateEvent::Progress { share: DOWNLOAD_SHARE + (1.0 - DOWNLOAD_SHARE) * percent });
         })
@@ -362,7 +490,7 @@ mod tests {
     }
 
     fn asset(name: &str, digest: Option<&str>) -> GithubAsset {
-        GithubAsset { name: name.into(), browser_download_url: format!("https://example.invalid/{name}"), size: 10, digest: digest.map(Into::into) }
+        GithubAsset { name: name.into(), browser_download_url: format!("https://github.com/LoZazaMastro/Aster/releases/download/v1.1.0/{}", name.replace(' ', "%20")), size: 10, digest: digest.map(Into::into) }
     }
 
     #[test]
@@ -372,8 +500,57 @@ mod tests {
             assets: vec![asset("Aster-1.1.0.msi", None), asset("Aster Setup.exe", Some(&digest))] };
         let release = release_from(github).unwrap().unwrap();
         assert_eq!(release.version, "1.1.0");
-        assert!(release.url.ends_with("Aster Setup.exe"));
+        assert!(release.url.ends_with("Aster%20Setup.exe"));
         assert_eq!(release.sha256.as_deref(), Some("a".repeat(64).as_str()));
+    }
+
+    #[test]
+    fn release_requires_an_authoritative_url_size_and_digest() {
+        let digest = format!("sha256:{}", "a".repeat(64));
+        let github = |asset| GithubRelease { tag_name: "v1.1.0".into(), body: None, published_at: None,
+            draft: false, prerelease: false, assets: vec![asset] };
+        let latest = release_from(github(asset("Aster-Setup.exe", Some(&digest)))).unwrap().unwrap();
+        assert_eq!(confirmed_release(&latest, Some(latest.clone()), "1.0.0"), Ok(latest.clone()));
+        let mut changed = latest.clone();
+        changed.size += 1;
+        assert!(confirmed_release(&changed, Some(latest.clone()), "1.0.0").is_err());
+        assert!(confirmed_release(&latest, Some(latest.clone()), "1.1.0").is_err());
+        assert!(confirmed_release(&latest, None, "1.0.0").is_err());
+        assert!(release_from(github(asset("Aster-Setup.exe", None))).is_err());
+        let mut oversized = asset("Aster-Setup.exe", Some(&digest));
+        oversized.size = MAX_SETUP_BYTES + 1;
+        assert!(release_from(github(oversized)).is_err());
+    }
+
+    #[test]
+    fn download_origin_and_byte_budget_are_bounded() {
+        let url = Url::parse("https://github.com/LoZazaMastro/Aster/releases/download/1.3.6/Aster-Setup.exe").unwrap();
+        assert!(published_setup_url(&url));
+        assert!(download_redirect(&Url::parse("https://release-assets.githubusercontent.com/file?signature=example").unwrap()));
+        assert!(!download_redirect(&Url::parse("https://example.invalid/synthetic").unwrap()));
+        assert_eq!(bounded_total(8, 2, 10), Some(10));
+        assert_eq!(bounded_total(8, 3, 10), None);
+        assert_eq!(bounded_total(u64::MAX, 1, u64::MAX), None);
+    }
+
+    #[test]
+    fn file_is_checked_again_before_execution_and_staging_is_isolated() {
+        use sha2::{Digest, Sha256};
+        let root = std::env::temp_dir();
+        let staging = Staging::create(&root).unwrap();
+        let other = Staging::create(&root).unwrap();
+        assert_ne!(staging.0, other.0);
+        let path = staging.0.join("Aster-Setup.exe");
+        let digest = format!("{:x}", Sha256::digest(b"abc"));
+        std::fs::write(&path, b"abc").unwrap();
+        assert!(verified_setup(&path, 3, &digest).is_ok());
+        std::fs::write(&path, b"abd").unwrap();
+        assert!(verified_setup(&path, 3, &digest).is_err());
+        assert!(verified_setup(&path, 4, &digest).is_err());
+        let dir = staging.0.clone();
+        drop(staging);
+        assert!(!dir.exists());
+        assert!(other.0.exists());
     }
 
     #[test]

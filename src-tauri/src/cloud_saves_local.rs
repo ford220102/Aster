@@ -13,6 +13,103 @@ use sha2::{Digest, Sha256};
 const KEPT_BACKUPS: usize = 5;
 /// A save folder bigger than this isn't a save folder.
 const MAX_FILES: usize = 20_000;
+const MAX_ENTRIES: usize = 100_000;
+
+fn unsafe_path() -> io::Error { io::Error::other("unsafe save path") }
+
+fn plain_metadata(path: &Path) -> io::Result<fs::Metadata> {
+    let meta = fs::symlink_metadata(path)?;
+    if crate::replaced_media::reparse_point(&meta) { return Err(unsafe_path()); }
+    Ok(meta)
+}
+
+fn plain_dir(path: &Path) -> io::Result<()> {
+    if !path.is_absolute() || path.components().any(|p| matches!(p, std::path::Component::ParentDir)) {
+        return Err(unsafe_path());
+    }
+    for ancestor in path.ancestors() {
+        if !plain_metadata(ancestor)?.is_dir() { return Err(unsafe_path()); }
+    }
+    Ok(())
+}
+
+fn ensure_dir(path: &Path) -> io::Result<()> {
+    if !path.is_absolute() || path.components().any(|p| matches!(p, std::path::Component::ParentDir)) {
+        return Err(unsafe_path());
+    }
+    let ancestors: Vec<_> = path.ancestors().collect();
+    for ancestor in ancestors.into_iter().rev() {
+        match plain_metadata(ancestor) {
+            Ok(meta) if meta.is_dir() => {}
+            Err(error) if error.kind() == io::ErrorKind::NotFound => fs::create_dir(ancestor)?,
+            _ => return Err(unsafe_path()),
+        }
+    }
+    plain_dir(path)
+}
+
+fn backup_relative(path: &str) -> io::Result<PathBuf> {
+    if path.starts_with(['/', '\\']) { return Err(unsafe_path()); }
+    safe_relative(path).ok_or_else(unsafe_path)
+}
+
+/// A newly created directory, owned by this copy attempt only.
+struct BackupStage(PathBuf);
+impl BackupStage {
+    fn new(folder: &Path) -> io::Result<Self> {
+        let mut nonce = [0; 16];
+        getrandom::getrandom(&mut nonce).map_err(|_| io::Error::other("could not create backup name"))?;
+        let path = folder.join(format!(".aster-backup-{:032x}.partial", u128::from_le_bytes(nonce)));
+        fs::create_dir(&path)?;
+        Ok(Self(path))
+    }
+}
+impl Drop for BackupStage {
+    fn drop(&mut self) {
+        if plain_dir(&self.0).is_ok() { let _ = fs::remove_dir_all(&self.0); }
+    }
+}
+
+fn backup_folder(backups: &Path, game: &str) -> io::Result<PathBuf> {
+    let name = file_name(game);
+    if safe_relative(&name).is_none() { return Err(unsafe_path()); }
+    let folder = backups.join(name);
+    ensure_dir(&folder)?;
+    Ok(folder)
+}
+
+fn copy_to_new_backup(root: &Path, folder: &Path, target: &Path, files: &[SaveFile]) -> io::Result<()> {
+    if files.len() > MAX_FILES { return Err(io::Error::other("too many save files")); }
+    plain_dir(root)?;
+    plain_dir(folder)?;
+    let relative: Vec<_> = files.iter().map(|file| backup_relative(&file.path)).collect::<io::Result<_>>()?;
+    // Check the whole inventory before writing anything, then check each source again before copying.
+    for path in &relative {
+        let source = root.join(path);
+        plain_dir(source.parent().ok_or_else(unsafe_path)?)?;
+        if !plain_metadata(&source)?.is_file() { return Err(unsafe_path()); }
+    }
+    let staging = BackupStage::new(folder)?;
+    for path in &relative {
+        let source = root.join(path);
+        plain_dir(source.parent().ok_or_else(unsafe_path)?)?;
+        if !plain_metadata(&source)?.is_file() { return Err(unsafe_path()); }
+        let to = staging.0.join(path);
+        ensure_dir(to.parent().ok_or_else(unsafe_path)?)?;
+        let mut from = fs::File::open(source)?;
+        let mut dest = fs::OpenOptions::new().write(true).create_new(true).open(to)?;
+        io::copy(&mut from, &mut dest)?;
+        dest.sync_all()?;
+    }
+    // Never delete a previous good backup just to reuse its timestamp.
+    match fs::symlink_metadata(target) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+        Err(error) => return Err(error),
+        Ok(_) => return Err(io::Error::new(io::ErrorKind::AlreadyExists, "backup already exists")),
+    }
+    fs::rename(&staging.0, target)?;
+    Ok(())
+}
 
 /// A file of a save folder: its path inside it, size and modification time (Unix seconds).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -26,10 +123,19 @@ pub(crate) struct SaveFile {
 /// (a save folder never needs them, and following one could copy another folder's files).
 pub(crate) fn list(root: &Path) -> io::Result<Vec<SaveFile>> {
     let mut files = Vec::new();
-    if !root.exists() { return Ok(files); }
+    match fs::symlink_metadata(root) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(files),
+        Err(error) => return Err(error),
+        Ok(_) => plain_dir(root)?,
+    }
+    let mut visited = 0usize;
     let mut pending = vec![PathBuf::new()];
     while let Some(relative) = pending.pop() {
-        for entry in fs::read_dir(root.join(&relative))? {
+        let folder = root.join(&relative);
+        plain_dir(&folder)?;
+        for entry in fs::read_dir(&folder)? {
+            visited += 1;
+            if visited > MAX_ENTRIES { return Err(io::Error::other("too many save entries")); }
             let entry = entry?;
             let meta = fs::symlink_metadata(entry.path())?;
             if crate::replaced_media::reparse_point(&meta) { continue; }
@@ -138,24 +244,19 @@ pub(crate) fn back_up(root: &Path, backups: &Path, game: &str, at: i64) -> io::R
 /// Backs up the selected cloud-save inventory, without copying unrelated files in the folder.
 pub(crate) fn back_up_files(root: &Path, backups: &Path, game: &str, at: i64, files: &[SaveFile]) -> io::Result<Option<PathBuf>> {
     if files.is_empty() { return Ok(None); }
-    let folder = backups.join(file_name(game));
+    let folder = backup_folder(backups, game)?;
     let target = folder.join(at.to_string());
-    let staging = folder.join(format!(".{at}.partial"));
-    let _ = fs::remove_dir_all(&staging);
-    fs::create_dir_all(&staging)?;
-    for file in files {
-        let to = staging.join(&file.path);
-        if let Some(parent) = to.parent() { fs::create_dir_all(parent)?; }
-        fs::copy(root.join(&file.path), &to)?;
-    }
-    if target.exists() { fs::remove_dir_all(&target)?; }
-    fs::rename(&staging, &target)?;
+    copy_to_new_backup(root, &folder, &target, files)?;
     let mut copies: Vec<(i64, PathBuf)> = fs::read_dir(&folder)?.flatten()
-        .filter_map(|entry| Some((entry.file_name().to_str()?.parse().ok()?, entry.path()))).collect();
+        .filter_map(|entry| {
+            let path = entry.path();
+            if !plain_metadata(&path).is_ok_and(|meta| meta.is_dir()) { return None; }
+            Some((entry.file_name().to_str()?.parse().ok()?, path))
+        }).collect();
     copies.sort();
     while copies.len() > KEPT_BACKUPS {
         let (_, oldest) = copies.remove(0);
-        let _ = fs::remove_dir_all(oldest);
+        if plain_dir(&oldest).is_ok() { let _ = fs::remove_dir_all(oldest); }
     }
     Ok(Some(target))
 }
@@ -164,20 +265,16 @@ pub(crate) fn back_up_files(root: &Path, backups: &Path, game: &str, at: i64, fi
 /// `back_up_files`, Aster never removes these: the player can put them back by hand. Returns where it is.
 pub(crate) fn keep_aside(root: &Path, backups: &Path, game: &str, side: &str, at: i64, files: &[SaveFile]) -> io::Result<Option<PathBuf>> {
     if files.is_empty() { return Ok(None); }
-    let folder = backups.join(file_name(game));
+    if !matches!(side, "local" | "cloud") { return Err(unsafe_path()); }
+    let folder = backup_folder(backups, game)?;
     let mut target = folder.join(format!("{side}-{at}"));
-    let mut n = 1;
-    while target.exists() { target = folder.join(format!("{side}-{at}-{n}")); n += 1; }
-    let staging = folder.join(format!(".{side}-{at}.partial"));
-    let _ = fs::remove_dir_all(&staging);
-    fs::create_dir_all(&staging)?;
-    for file in files {
-        let relative = safe_relative(&file.path).ok_or_else(|| io::Error::other("unsafe save path"))?;
-        let to = staging.join(&relative);
-        if let Some(parent) = to.parent() { fs::create_dir_all(parent)?; }
-        fs::copy(root.join(&relative), &to)?;
+    let mut n = 1u32;
+    while target.exists() {
+        if n > 10_000 { return Err(io::Error::other("too many backup copies")); }
+        target = folder.join(format!("{side}-{at}-{n}"));
+        n += 1;
     }
-    fs::rename(&staging, &target)?;
+    copy_to_new_backup(root, &folder, &target, files)?;
     Ok(Some(target))
 }
 
@@ -196,7 +293,7 @@ pub(crate) fn safe_relative(path: &str) -> Option<PathBuf> {
     let mut out = PathBuf::new();
     for part in path.split(['/', '\\']) {
         if part.is_empty() || part == "." { continue; }
-        if part == ".." || part.contains(':') || part.ends_with(['.', ' ']) { return None; }
+        if part == ".." || part.chars().any(|ch| ch.is_control() || "<>:\"|?*".contains(ch)) || part.ends_with(['.', ' ']) { return None; }
         let upper = part.split('.').next().unwrap_or_default().to_ascii_uppercase();
         if matches!(upper.as_str(), "CON" | "PRN" | "AUX" | "NUL") || (upper.len() == 4 && (upper.starts_with("COM") || upper.starts_with("LPT")) && upper.as_bytes()[3].is_ascii_digit()) {
             return None;
@@ -250,6 +347,25 @@ mod tests {
         assert_eq!(fs::read(backups.join("epic_Game/7/slots/one.sav")).unwrap(), b"one");
         assert_eq!(fingerprint(&files), fingerprint(&list(&saves).unwrap()));
         fs::remove_dir_all(&base).unwrap();
+    }
+
+    #[test]
+    fn backup_rejects_bad_inventory_and_preserves_a_previous_copy() {
+        let base = std::env::temp_dir().join(format!("aster-saves-safety-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        let saves = base.join("saves");
+        fs::create_dir_all(&saves).unwrap();
+        fs::write(saves.join("slot.sav"), b"original").unwrap();
+        let backups = base.join("backups");
+        let original = back_up(&saves, &backups, "game", 1).unwrap().unwrap();
+        fs::write(saves.join("slot.sav"), b"changed").unwrap();
+        assert!(back_up(&saves, &backups, "game", 1).is_err());
+        assert_eq!(fs::read(original.join("slot.sav")).unwrap(), b"original");
+        let invalid = SaveFile { path: "..\\invalid.sav".into(), bytes: 0, modified: 0 };
+        assert!(back_up_files(&saves, &backups, "game", 2, &[invalid]).is_err());
+        assert!(!backups.join("game/2").exists());
+        assert_eq!(fs::read_dir(backups.join("game")).unwrap().count(), 1);
+        fs::remove_dir_all(base).unwrap();
     }
 
     #[test]

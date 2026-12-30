@@ -176,16 +176,27 @@ fn guard_of(path: &Path) -> Option<Guard> {
     }
 }
 
+const MAX_INSTALL_ENTRIES: usize = 4096;
+
+/// An incomplete directory scan is not evidence that an install is sealed.
+fn entry_within_limit(index: usize) -> Option<()> {
+    (index < MAX_INSTALL_ENTRIES).then_some(())
+}
+
 /// The program, the libraries beside it, its folder and every folder above, with their permissions.
 /// None as soon as one of them cannot be read: what cannot be checked is not trusted.
 fn chain_of(exe: &Path) -> Option<Vec<(Place, Guard)>> {
     let folder = exe.parent()?;
     let mut chain = vec![(Place::Program, guard_of(exe)?), (Place::Program, guard_of(folder)?)];
     // Windows loads a program's libraries from its own folder first.
-    for entry in std::fs::read_dir(folder).ok()?.take(4096) {
+    for (index, entry) in std::fs::read_dir(folder).ok()?.enumerate() {
+        entry_within_limit(index)?;
         let path = entry.ok()?.path();
         let library = path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("dll") || ext.eq_ignore_ascii_case("exe"));
-        if library && path != exe { chain.push((Place::Program, guard_of(&path)?)); }
+        if library && path != exe {
+            if !crate::emulators::rom_discovery::plain_path(&path) || !path.is_file() { return None; }
+            chain.push((Place::Program, guard_of(&path)?));
+        }
     }
     for above in folder.ancestors().skip(1) {
         chain.push((Place::Above, guard_of(above)?));
@@ -223,6 +234,12 @@ pub(crate) fn elevated() -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn incomplete_install_directory_scan_is_not_trusted() {
+        assert_eq!(entry_within_limit(MAX_INSTALL_ENTRIES - 1), Some(()));
+        assert_eq!(entry_within_limit(MAX_INSTALL_ENTRIES), None);
+    }
 
     const READ_EXECUTE: u32 = 0x1200A9;
     const MODIFY: u32 = 0x1301BF;
