@@ -244,10 +244,10 @@ export function completeControlCenterWindowClose() {
         closing.detach();
         if (request.showMain) request.action?.();
       });
-      if (!await restoreGuide(request.restore, closing.ticket).catch(() => false)) {
+      if (!await restoreGuide(request.restore, closing.ticket, request.showMain).catch(() => false)) {
         if (panel !== closing) return;
         if (request.restore) toast(t("Could not return to the game"), "warn");
-        await restoreGuide(false, closing.ticket).catch(() => false);
+        await restoreGuide(false, closing.ticket, request.showMain).catch(() => false);
       }
       if (panel !== closing) return;
     } finally {

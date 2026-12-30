@@ -37,7 +37,7 @@ import { Img } from "./Img";
 import { SetupScroll } from "./SetupScroll";
 import { WeatherMark } from "./WeatherMark";
 import { WeatherWidget } from "./WeatherWidget";
-import { defaultNewsFeeds, NEWS_CATEGORIES, preloadHeadlines, showsNewsTopic, useArticleImage, useNewsHeadlines, type Headline, type NewsFeed } from "./controlCenterNews";
+import { chosenHeadlines, defaultNewsFeeds, NEWS_CATEGORIES, preloadHeadlines, useArticleImage, useNewsHeadlines, type Headline, type NewsFeed } from "./controlCenterNews";
 import { NewsBoard } from "./NewsBoard";
 import { NoticeIcon, NotificationHistory } from "./NotificationHistory";
 import { NewsReader } from "./NewsReader";
@@ -323,8 +323,8 @@ function NewsPreview({ onOpen, inside, onPaged, shown }: {
   const feeds = useStore(configuredNewsFeeds);
   const topics = useStore((s) => s.settings?.aster?.newsTopics);
   const activeFeeds = topics?.length === 0 ? NO_NEWS_FEEDS : feeds;
-  const { headlines } = useNewsHeadlines(activeFeeds);
-  const items = useMemo(() => previewHeadlines(headlines.filter((item) => showsNewsTopic(item, topics))), [headlines, topics]);
+  const { headlines, undecided } = useNewsHeadlines(activeFeeds);
+  const items = useMemo(() => previewHeadlines(chosenHeadlines(headlines, activeFeeds, topics, undecided)), [headlines, activeFeeds, topics, undecided]);
   const [hovered, setHovered] = useState(false);
   const reduced = !!useReducedMotion();
   const { shown: article, index: activeIndex, go } = useCarousel({
@@ -1136,7 +1136,7 @@ function AppsPreview({ leave }: { leave: LeaveCenter }) {
 export function NewsWidget({ back = () => {}, primary = false, initialArticle }: { back?: () => void; primary?: boolean; initialArticle?: Headline | null }) {
   const feeds = useStore(configuredNewsFeeds);
   const topics = useStore((s) => s.settings?.aster?.newsTopics);
-  const { headlines, loading, refresh } = useNewsHeadlines(topics?.length === 0 ? NO_NEWS_FEEDS : feeds);
+  const { headlines, loading, undecided, refresh } = useNewsHeadlines(topics?.length === 0 ? NO_NEWS_FEEDS : feeds);
   const [article, setArticle] = useState<Headline | null>(initialArticle ?? null);
   const [category, setCategory] = useState("all");
   const [selected, setSelected] = useState<string | null>(null);
@@ -1144,8 +1144,8 @@ export function NewsWidget({ back = () => {}, primary = false, initialArticle }:
   const included = NEWS_CATEGORIES.filter(([id]) => topics === undefined || topics.includes(id));
   const categories = [{ id: "all", label: t("All news") }, ...included.map(([id, label]) => ({ id, label: t(label) }))];
   const activeCategory = categories.some(({ id }) => id === category) ? category : "all";
-  const articles = headlines.filter((item) => showsNewsTopic(item, topics) &&
-    (activeCategory === "all" || item.categories.some((id) => id === activeCategory))).slice(0, 56);
+  const chosen = chosenHeadlines(headlines, feeds, topics, undecided);
+  const articles = chosen.filter((item) => activeCategory === "all" || item.categories.some((id) => id === activeCategory)).slice(0, 56);
   const accentImage = useArticleImage(primary ? article ?? articles.find((item) => item.key === selected) ?? articles[0] : null);
   useVisibleArtworkAccent("news", accentImage, primary);
   const reader = <AnimatePresence>{article && <NewsReader key={article.key} article={article} priority={primary ? Layer.page + 1 : priority}

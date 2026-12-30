@@ -252,6 +252,39 @@
   const TEXT = new Set([0, 5, 15, 16]), VOICE = new Set([2, 13]);
   const KIND = { 0: "text", 5: "announcement", 15: "forum", 16: "media", 2: "voice", 13: "stage" };
   const byPosition = (a, b) => (a.position ?? 0) - (b.position ?? 0) || (BigInt(a.id) < BigInt(b.id) ? -1 : 1);
+  // Backport Aster 1.4.0's guild subscription (issue #75): the hidden page
+  // otherwise stays on Friends and the gateway omits the visible guild's roster.
+  function dispatchVoice(event) {
+    const flux = store("VoiceStateStore")?._dispatcher ?? store("UserStore")?._dispatcher;
+    if (typeof flux?.dispatch !== "function") return false;
+    try { flux.dispatch(event); return true; } catch { return false; }
+  }
+  function voiceRequests() {
+    const account = call(store("UserStore"), "getCurrentUser")?.id;
+    if (typeof account !== "string" || !SNOWFLAKE.test(account)) return null;
+    const previous = window.__asterVoiceRequests;
+    if (previous?.account === account) return previous;
+    return window.__asterVoiceRequests = { account, followed: new Map(), met: new Set() };
+  }
+  function follow(guild) {
+    if (typeof guild !== "string" || !SNOWFLAKE.test(guild)) return;
+    const requests = voiceRequests();
+    if (!requests) return;
+    const last = requests.followed.get(guild);
+    if (last !== undefined && now >= last && now - last < 15_000) return;
+    if (dispatchVoice({ type: "GUILD_SUBSCRIPTIONS", guildId: guild })) requests.followed.set(guild, now);
+  }
+  function meet(guild, ids) {
+    if (typeof guild !== "string" || !SNOWFLAKE.test(guild)) return;
+    const requests = voiceRequests();
+    if (!requests) return;
+    const fresh = [...new Set(ids)].filter(id => typeof id === "string" && SNOWFLAKE.test(id)
+      && !userById(id) && !requests.met.has(guild + "/" + id)).slice(0, 50);
+    if (!fresh.length) return;
+    if (dispatchVoice({ type: "GUILD_MEMBERS_REQUEST", guildIds: [guild], userIds: fresh, presences: false })) {
+      for (const id of fresh) requests.met.add(guild + "/" + id);
+    }
+  }
   function voiceUsers(guild, channel, states = store("VoiceStateStore")) {
     // Keep collection keys: some store shapes key the state by user ID rather
     // than repeating it inside the record. A guild-wide read is never assumed
@@ -275,6 +308,7 @@
     }
     let list = rows(call(states, "getVoiceStatesForChannel", channel), true);
     if (!list.length) list = rows(call(states, "getVoiceStates", guild), false);
+    meet(guild, list.filter(({ state }) => !state.member?.user).map(({ id }) => id));
     const speaking = store("SpeakingStore");
     return list.map(({ id, state }) => {
       const user = userById(id) || state.member?.user || { id };
@@ -284,7 +318,22 @@
         speaking: !!call(speaking, "isSpeaking", id) || undefined };
     });
   }
+  // The actual connected RTC room can know audible members before the guild roster arrives.
+  function callUsers(guild, channel, states, rtc) {
+    const list = voiceUsers(guild, channel, states), here = new Set(list.map(user => user.id));
+    const roster = call(rtc, "getUserIds");
+    if (call(rtc, "getChannelId") !== channel || !roster || typeof roster === "string" || typeof roster[Symbol.iterator] !== "function") return list;
+    const heard = [...new Set(roster)].filter(id => typeof id === "string" && SNOWFLAKE.test(id) && !here.has(id)).slice(0, 50 - list.length);
+    meet(guild, heard);
+    const speaking = store("SpeakingStore");
+    return [...list, ...heard.map(id => {
+      const user = userById(id);
+      if (user?.id !== id) return null;
+      return { id, name: nameOf(user, guild) || id, avatar: avatarOf(user, 48), speaking: !!call(speaking, "isSpeaking", id) || undefined };
+    }).filter(Boolean)].slice(0, 50);
+  }
   async function guildChannels(guild) {
+    follow(guild);
     const channels = store("ChannelStore");
     let all = [];
     const mutable = call(channels, "getMutableGuildChannelsForGuild", guild);
@@ -453,6 +502,7 @@
     const rtc = answered?.connection ?? store("RTCConnectionStore");
     const rtcMatches = typeof rtc?.getChannelId !== "function" || call(rtc, "getChannelId") === channelId;
     const self = me();
+    if (guild) follow(guild);
     const channelName = channel?.name || answered?.caller || (!guild && (
       voiceRecipientNames(channel?.rawRecipients, self?.id) || voiceRecipientNames(channel?.recipients, self?.id)
     ));
@@ -465,7 +515,7 @@
       connecting, connectedSince: connected ? call(window.__asterDiscordCalls, "connectedSince", channelId, rtc) : undefined,
       inputVolume: audioLevel(engine, actions, true), outputVolume: audioLevel(engine, actions, false),
       muted: selfAudio(engine, "isSelfMute", "mute"), deafened: selfAudio(engine, "isSelfDeaf", "deaf"),
-      users: channelId ? voiceUsers(guild, channelId, answered?.states) : [],
+      users: channelId ? callUsers(guild, channelId, answered?.states, connected ? rtc : undefined) : [],
       // The player's own account, from the client's user record: the page's panel does not always draw a picture Aster can read.
       self: self?.id ? { id: String(self.id), avatar: avatarOf(self, 128) } : undefined };
   }

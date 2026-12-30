@@ -71,7 +71,9 @@ def extract_cab(path):
         return candidates[0]
 
 
-def extract_files(cab):
+def extract_files(cab, pins=None):
+    pins=PINS if pins is None else pins
+    require(bool(pins), 'empty pinned roster')
     require(len(cab)==CAB_SIZE and digest(cab)==CAB_SHA256, 'wrong cabinet')
     h=struct.unpack_from('<4sIIIII BBHHHHH',cab)
     require(h[0]==b'MSCF' and h[2]==len(cab) and h[10]==0 and h[8:10]==(12,82),'invalid CAB structure')
@@ -81,10 +83,10 @@ def extract_files(cab):
         require(pos+16<=boundary,'invalid CAB file entry')
         size,uoff,folder,*_=struct.unpack_from('<IIHHHH',cab,pos); end=cab.find(b'\0',pos+16,boundary)
         require(end>=0,'unterminated CAB name'); name=cab[pos+16:end].decode('ascii'); pos=end+1
-        if name not in PINS: continue
-        label,expected,_=PINS[name]; require(name not in found and size==expected and folder<len(folders),'wrong pinned file table entry')
+        if name not in pins: continue
+        label,expected,_=pins[name]; require(name not in found and size==expected and folder<len(folders),'wrong pinned file table entry')
         found.add(name); items.setdefault(folder,[]).append((label,size,uoff))
-    require(pos==boundary and found==set(PINS),'incomplete file roster')
+    require(pos==boundary and found==set(pins),'incomplete file roster')
     outputs={}
     for folder,files in items.items():
         pos,num,method=folders[folder]; require(method==1,'wrong CAB compression')
@@ -100,7 +102,7 @@ def extract_files(cab):
             hist=(hist+raw)[-32768:];offset+=len(raw)
             if offset>=maxend:break
         outputs.update({name:bytes(data) for name,data in out.items()})
-    for label,size,sha in PINS.values():
+    for label,size,sha in pins.values():
         require(label in outputs and len(outputs[label])==size and digest(outputs[label])==sha,f'wrong extracted file {label}')
     return outputs
 

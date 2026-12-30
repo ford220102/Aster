@@ -470,6 +470,14 @@ pub(crate) fn owns(pid: u32) -> bool { pid != 0 && host::pid() == pid }
 #[cfg(windows)]
 pub fn run_host() { host::run(); }
 
+/// A visible picture from Aster's own scaling host can cover the foreground
+/// page even when the host reports that it is set aside (issue #82). The
+/// ordinary no-picture suspended state must still be allowed to resume.
+#[cfg(any(windows, test))]
+fn blocking_picture(state: Option<i32>, own_picture_visible: bool) -> bool {
+    state == Some(2) || own_picture_visible
+}
+
 /// What to do about the library now that the game has been in front for a while.
 #[cfg(any(windows, test))]
 #[derive(Debug, PartialEq)]
@@ -643,8 +651,13 @@ fn follow(app: AppHandle, id: String, delay: Duration, turn: u64) {
                     }
                 } else { rest = Duration::from_millis(100); }
             }
-            if host::state() != Some(2) { behind = None; }
-            else if behind.get_or_insert_with(Instant::now).elapsed() > patience { let_go(); }
+            // The host can report state=1 before its topmost picture actually
+            // disappears. Keep watching that real window, not just its state.
+            if !blocking_picture(host::state(), host::picture().is_some()) { behind = None; }
+            else if behind.get_or_insert_with(Instant::now).elapsed() > patience {
+                crate::log::info("Lossless Scaling: its picture stayed over another foreground, stopping its host");
+                let_go();
+            }
             continue;
         };
         behind = None;
@@ -757,6 +770,14 @@ fn follow(app: AppHandle, id: String, delay: Duration, turn: u64) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_set_aside_host_may_resume_only_if_its_picture_is_gone() {
+        for state in [None, Some(0), Some(1), Some(2), Some(3), Some(-1)] {
+            assert!(blocking_picture(state, true), "{state:?}: a visible own picture can cover Settings");
+            assert_eq!(blocking_picture(state, false), state == Some(2));
+        }
+    }
 
     #[test]
     fn reads_the_profiles_of_the_program_itself() {

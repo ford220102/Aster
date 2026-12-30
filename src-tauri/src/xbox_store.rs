@@ -84,9 +84,9 @@ fn game_of(item: &Value) -> Option<Game> {
 }
 
 // The lists endpoint rejects the Latin American Spanish UI locale. Use the supported
-// Spanish request language without changing the independently selected store market.
+// Latin American Spanish (Mexico) request language, as in upstream 1.4.0, without changing the selected store market.
 fn list_locale_params(language: &str, market: String) -> [(&'static str, String); 2] {
-    let request_language = if language.eq_ignore_ascii_case("es-419") { "es-ES" } else { language };
+    let request_language = if language.eq_ignore_ascii_case("es-419") { "es-mx" } else { language };
     [("gl", market), ("hl", request_language.to_string())]
 }
 
@@ -281,7 +281,7 @@ mod tests {
     #[test]
     fn list_language_fallback_keeps_the_market() {
         for language in ["es-419", "ES-419"] {
-            assert_eq!(list_locale_params(language, "UY".into()), [("gl", "UY".to_string()), ("hl", "es-ES".to_string())]);
+            assert_eq!(list_locale_params(language, "UY".into()), [("gl", "UY".to_string()), ("hl", "es-mx".to_string())]);
         }
         assert_eq!(list_locale_params("es-ES", "MX".into()), [("gl", "MX".to_string()), ("hl", "es-ES".to_string())]);
         assert_eq!(list_locale_params("pl-PL", "DE".into()), [("gl", "DE".to_string()), ("hl", "pl-PL".to_string())]);

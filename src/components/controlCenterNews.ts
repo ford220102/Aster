@@ -179,6 +179,20 @@ export function showsNewsTopic(headline: Headline, topics?: readonly NewsCategor
     headline.categories.some((category) => topics.includes(category))));
 }
 
+/** Select articles for both News surfaces. General newspapers are a fallback for
+ * countries where every source lacks the selected topics, not a way to override a
+ * player's topics while matching articles exist or matching/custom feeds are loading. */
+export function chosenHeadlines(headlines: Headline[], feeds: readonly NewsFeed[], topics?: readonly NewsCategory[], undecided = false) {
+  const active = migrateNewsFeeds(feeds);
+  if (!active.length || topics?.length === 0) return [];
+  const chosen = headlines.filter((item) => topics === undefined || item.categories.some((category) => topics.includes(category)));
+  if (chosen.length || undecided || topics === undefined
+    || active.some(({ tags }) => tags?.some((tag) => topics.includes(tag)))) return chosen;
+  // Only catalogued general newspapers, never an explicitly unrelated topic or a custom political feed.
+  return headlines.filter((item) => item.generalSource === true && showsNewsTopic(item, topics)
+    && item.categories.every((category) => category === "politics"));
+}
+
 export function feedUrl(source: string, base?: string) {
   try {
     const url = new URL(source, base);
@@ -462,6 +476,11 @@ export function useNewsHeadlines(configured: readonly NewsFeed[]) {
   return {
     headlines,
     loading: feeds.some(({ url }) => headlinesByFeed.get(url)?.loading !== false),
+    undecided: feeds.some(({ url, tags }) => {
+      if (tags?.length) return false;
+      const entry = headlinesByFeed.get(url);
+      return !entry || (entry.loading && !entry.items.length);
+    }),
     refresh: () => requestHeadlines(feeds, true),
   };
 }

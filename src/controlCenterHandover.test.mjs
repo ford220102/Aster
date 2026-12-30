@@ -17,7 +17,7 @@ function harness() {
     const value = typeof next === "function" ? next({ overlay }) : next;
     if ("overlay" in value) overlay = value.overlay;
   } };
-  const restoreGuide = (restore, ticket) => new Promise(resolve => restores.push({ restore, ticket, resolve }));
+  const restoreGuide = (restore, ticket, showMain) => new Promise(resolve => restores.push({ restore, ticket, showMain, resolve }));
   const timers = { setTimeout: () => 1, clearTimeout() {} };
   const api = runInNewContext(script + `
     ;({ ownsControlCenterWindow, clearControlCenterWindow, requestControlCenterWindowClose, completeControlCenterWindowClose, reversePanelExit,
@@ -141,6 +141,7 @@ test("opening a Discord contact releases the panel without asking to restore a g
   assert.equal(opened, 1);
   assert.deepEqual(toasts, []);
   assert.deepEqual(restores.map(r => [r.ticket, r.restore]), [[7, false], [7, false]]);
+  assert.deepEqual(restores.map(r => r.showMain), [true, true]);
   restores[1].resolve(true);
   await settle();
   assert.equal(opened, 1);
@@ -179,6 +180,23 @@ test("a game that really does not come back is still reported", async () => {
   assert.deepEqual(restores.map(r => [r.ticket, r.restore]), [[4, true], [4, false]]);
   restores[1].resolve(false);
   await settle();
+});
+
+test("Settings handoff keeps the detached popup and game hold until main focus is requested", () => {
+  const guide = readFileSync(new URL("../src-tauri/src/guide.rs", import.meta.url), "utf8");
+  const part = guide.slice(guide.indexOf("fn restore_panel("), guide.indexOf("let Some(window) = app.get_window(\"main\") else", guide.indexOf("fn restore_panel(")));
+  assert.match(part, /let main_handoff = show_main && !restore_foreground && request.detached[\s\S]*?!request.dashboard && request.login.is_none/);
+  assert.match(part, /if !main_handoff \{ thaw_under_panel/);
+  const scope = part.slice(part.indexOf("*PRESENTATION.lock().unwrap() = None;"));
+  const [unowned, visible, focus, thaw, destroy] = [
+    "*PRESENTATION.lock().unwrap() = None;", "restore_main_visibility", "crate::launcher::to_front(app);",
+    "thaw_under_panel", "window.destroy()",
+  ].map(text => scope.indexOf(text));
+  assert.ok(unowned === 0 && unowned < visible && visible < focus && focus < thaw && thaw < destroy);
+  assert.match(scope, /GetForegroundWindow\(\) \} == foreground/);
+  assert.match(scope, /input_desktop_matches/);
+  const restore = guide.slice(guide.indexOf("async fn restore_request("));
+  assert.match(restore, /if current != owner \{ return None; \}[\s\S]*?show_main == Some\(true\) && !restore_foreground && request_id.is_some\(\)/);
 });
 
 test("the restore loop treats a superseded return as handed over", () => {
