@@ -195,7 +195,14 @@ features = ["thread_rng"]
 default-features = false
 
 [dependencies.rsa]
-version = "0.9"
+version = "0.10"
+features = ["pkcs1v15"]
+
+# RSA 0.10 uses digest 0.11. Keep SHA-1 protocol bytes and existing digest 0.10 users unchanged.
+[dependencies.sha1-rsa]
+package = "sha1"
+version = "0.11"
+features = ["oid"]
 
 [dependencies.serde]
 version = "1.0"

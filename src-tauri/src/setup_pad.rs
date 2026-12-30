@@ -446,7 +446,7 @@ fn through_task(request_line: &str, exe: &std::path::Path) -> Task {
     // Installed where ordinary programs can write: the task is never used, Windows asks instead.
     if !task_trusted() { return Task::Missing; }
     let Some(dir) = exchange_dir() else { return Task::Missing };
-    let Some(system) = std::env::var_os("SystemRoot") else { return Task::Missing };
+    let Some(system_tool) = crate::system_paths::system_executable("schtasks.exe") else { return Task::Missing };
     if std::fs::create_dir_all(&dir).is_err() { return Task::Missing; }
     let (request, reply) = (dir.join("request"), dir.join("reply"));
     let _ = std::fs::remove_file(&reply);
@@ -454,7 +454,7 @@ fn through_task(request_line: &str, exe: &std::path::Path) -> Task {
     hasher.write_u32(std::process::id());
     let nonce = format!("{:016x}", hasher.finish());
     if std::fs::write(&request, format!("{nonce} {request_line}")).is_err() { return Task::Missing; }
-    let ran = std::process::Command::new(std::path::Path::new(&system).join("System32").join("schtasks.exe"))
+    let ran = std::process::Command::new(system_tool)
         .args(["/Run", "/TN", TASK])
         .stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null())
         .creation_flags(windows_sys::Win32::System::Threading::CREATE_NO_WINDOW)
@@ -664,8 +664,8 @@ const FOLDER_OPEN: i32 = 5;
 
 fn schtasks(args: &[&str]) -> bool {
     use std::os::windows::process::CommandExt;
-    let Some(system) = std::env::var_os("SystemRoot") else { return false };
-    std::process::Command::new(std::path::Path::new(&system).join("System32").join("schtasks.exe"))
+    let Some(system_tool) = crate::system_paths::system_executable("schtasks.exe") else { return false };
+    std::process::Command::new(system_tool)
         .args(args)
         .stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null())
         .creation_flags(windows_sys::Win32::System::Threading::CREATE_NO_WINDOW)
@@ -851,11 +851,37 @@ fn register_task() -> Result<(), i32> {
 <Priority>4</Priority><IdleSettings><StopOnIdleEnd>false</StopOnIdleEnd><RestartOnIdle>false</RestartOnIdle></IdleSettings></Settings>\n\
 <Actions Context=\"Author\"><Exec><Command>{command}</Command><Arguments>--setup-pad-task</Arguments></Exec></Actions>\n</Task>\n",
         user = escape(&session), command = escape(&exe.to_string_lossy()));
-    let file = std::env::temp_dir().join(format!("aster-setup-controller-{}.xml", std::process::id()));
+    // The XML controls an elevated task. Never put it in the player's writable Temp directory.
+    // Only the independently checked administrator-owned installation directory is suitable.
+    if !crate::install_trust::elevated() || !crate::install_trust::sealed_install(&exe) { return Err(FOLDER_OPEN); }
+    let folder = exe.parent().ok_or(REGISTER_FAILED)?;
+    let mut nonce = [0u8; 16];
+    getrandom::getrandom(&mut nonce).map_err(|_| REGISTER_FAILED)?;
+    let file = folder.join(format!("aster-setup-controller-{:032x}.xml", u128::from_le_bytes(nonce)));
     let mut bytes = vec![0xFF, 0xFE];
     for unit in xml.encode_utf16() { bytes.extend_from_slice(&unit.to_le_bytes()); }
-    std::fs::write(&file, bytes).map_err(|_| REGISTER_FAILED)?;
-    let created = schtasks(&["/Create", "/F", "/TN", TASK, "/XML", &file.to_string_lossy()]);
+    use std::{io::{Read, Write}, os::windows::fs::OpenOptionsExt};
+    let mut output = std::fs::OpenOptions::new().write(true).create_new(true).open(&file).map_err(|_| REGISTER_FAILED)?;
+    let wrote = if crate::install_trust::sealed_program_file(&file) {
+        output.write_all(&bytes).and_then(|_| output.sync_all())
+    } else {
+        Err(std::io::Error::new(std::io::ErrorKind::PermissionDenied, "unsealed task definition"))
+    };
+    drop(output);
+    let created = (|| {
+        wrote.ok()?;
+        let mut verified = std::fs::OpenOptions::new().read(true)
+            .share_mode(windows_sys::Win32::Storage::FileSystem::FILE_SHARE_READ).open(&file).ok()?;
+        if !crate::install_trust::sealed_program_file(&file) || !crate::install_trust::sealed_install(&exe)
+            || verified.metadata().ok()?.len() != bytes.len() as u64 { return None; }
+        let mut actual = vec![0u8; bytes.len()];
+        verified.read_exact(&mut actual).ok()?;
+        if actual != bytes { return None; }
+        // Keep the verified file handle open without allowing write/delete sharing through creation.
+        let created = schtasks(&["/Create", "/F", "/TN", TASK, "/XML", &file.to_string_lossy()]);
+        drop(verified);
+        Some(created)
+    })().unwrap_or(false);
     let _ = std::fs::remove_file(&file);
     created.then_some(()).ok_or(REGISTER_FAILED)
 }

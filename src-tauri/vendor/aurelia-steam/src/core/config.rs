@@ -625,8 +625,13 @@ pub async fn save_session(session: &SessionState) -> Result<()> {
     let session_path = session_path()?;
     let encrypt = session_encryption_active(&session_path).await;
     let key = if encrypt {
-        // Automatic OS-keyring key; created on demand, never prompts.
-        tokio::task::spawn_blocking(crate::core::session_crypto::keyring_secret_or_create)
+        // A missing/unavailable credential for an existing encrypted session must not create
+        // a different key: preserve that file and let save_session_to refuse the write.
+        let existing_encrypted = session_file_encrypted(&session_path).await;
+        tokio::task::spawn_blocking(move || {
+            if existing_encrypted { crate::core::session_crypto::keyring_secret() }
+            else { crate::core::session_crypto::keyring_secret_or_create() }
+        })
             .await
             .ok()
             .flatten()

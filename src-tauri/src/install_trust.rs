@@ -204,10 +204,17 @@ fn chain_of(exe: &Path) -> Option<Vec<(Place, Guard)>> {
     Some(chain)
 }
 
+/// The new task definition must itself be protected, not merely its parent folder.
+pub(crate) fn sealed_program_file(path: &Path) -> bool {
+    path.is_file() && crate::emulators::rom_discovery::plain_path(path)
+        && guard_of(path).is_some_and(|guard| sealed(&guard, Place::Program))
+}
+
 /// Whether aster.exe at `exe` sits where only administrators can change it.
 pub(crate) fn sealed_install(exe: &Path) -> bool {
     // A plain local path only: nothing relative, no network share, no device path.
-    if !crate::gog_move::plain_folder(exe) { return false; }
+    if !crate::gog_move::plain_folder(exe) || !exe.is_file()
+        || !exe.ancestors().all(crate::emulators::rom_discovery::plain_path) { return false; }
     // A disk of this PC: on a network or removable drive the files are in somebody else's hands.
     let Some(root) = exe.ancestors().last() else { return false };
     let wide: Vec<u16> = std::os::windows::ffi::OsStrExt::encode_wide(root.as_os_str()).chain([0]).collect();

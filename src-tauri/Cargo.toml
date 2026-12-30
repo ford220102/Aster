@@ -187,6 +187,8 @@ windows-sys = { version = "0.60", features = [
 ] }
 
 [patch.crates-io]
+# Upstream merged PR #3: ringbuf >=0.5.2; pinned until a new released librqbit-utp is available.
+librqbit-utp = { git = "https://github.com/ikatson/librqbit-utp", rev = "06e1c53c8df6edb2830d6aab64a6d4bed8479908" }
 # WebView2 can dispatch DestroyWindow from inside a new view constructor.
 tauri-runtime-wry = { path = "vendor/tauri-runtime-wry" }
 librespot-connect = { path = "vendor/librespot-connect" }

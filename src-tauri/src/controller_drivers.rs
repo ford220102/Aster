@@ -367,7 +367,7 @@ mod native {
     use std::ffi::c_void;
     use std::os::windows::ffi::OsStrExt;
     use std::os::windows::process::CommandExt;
-    use std::path::{Path, PathBuf};
+    use std::path::Path;
     use std::ptr::{null, null_mut};
     use windows_sys::core::GUID;
     use windows_sys::Win32::Devices::DeviceAndDriverInstallation::{
@@ -583,13 +583,9 @@ mod native {
         }
     }
 
-    fn windows_folder() -> PathBuf {
-        std::env::var_os("SystemRoot").map(PathBuf::from).unwrap_or_else(|| PathBuf::from(r"C:\Windows"))
-    }
-
     /// Windows' own pnputil, without a console window. `install` also puts the driver on devices already there.
     fn pnputil(inf: &Path, install: bool) -> Option<u32> {
-        let mut command = std::process::Command::new(windows_folder().join(r"System32\pnputil.exe"));
+        let mut command = std::process::Command::new(crate::system_paths::system_executable("pnputil.exe")?);
         command.arg("/add-driver").arg(inf);
         if install { command.arg("/install"); }
         // CREATE_NO_WINDOW
@@ -648,7 +644,8 @@ mod native {
         if !supported() { return EXIT_UNSUPPORTED; }
         let mut seed = [0u8; 8];
         if getrandom::getrandom(&mut seed).is_err() { return EXIT_INSTALL; }
-        let dir = windows_folder().join("Temp").join(format!("AsterControllerDriver-{}", super::hex(&seed)));
+        let Some(windows) = crate::system_paths::windows_directory() else { return EXIT_INSTALL; };
+        let dir = windows.join("Temp").join(format!("AsterControllerDriver-{}", super::hex(&seed)));
         if std::fs::create_dir(&dir).is_err() { return EXIT_INSTALL; }
         let code = install_from(kind, source, &dir);
         let _ = std::fs::remove_dir_all(&dir);

@@ -198,14 +198,10 @@ features = [
 ]
 default-features = false
 
+# The v1 compatibility wrapper preserves the Entry API and default OS credential stores.
 [dependencies.keyring]
-version = "3"
-features = [
-    "sync-secret-service",
-    "crypto-rust",
-    "windows-native",
-    "apple-native",
-]
+version = "=4.2.0"
+features = ["v1"]
 default-features = false
 
 [dependencies.keyvalues-serde]

@@ -43,6 +43,8 @@ mod gog_dialog;
 #[cfg(windows)]
 mod install_trust;
 #[cfg(windows)]
+mod system_paths;
+#[cfg(windows)]
 mod setup_pad;
 #[cfg(windows)]
 pub use setup_pad::{register_setup_pad_task, run_setup_pad, run_setup_pad_task};

@@ -109,53 +109,62 @@ fn keyring_entry() -> keyring::Result<keyring::Entry> {
     keyring::Entry::new("aurelia", "session-key")
 }
 
-/// The stored keyring session key, if reachable.
-///
-/// Blocking (D-Bus / OS call) — call from sync code or `spawn_blocking`.
-pub fn keyring_secret() -> Option<String> {
-    if !keyring_enabled() {
-        return None;
-    }
-    if let Some(k) = KEYRING_KEY.lock().unwrap().clone() {
-        return Some(k);
-    }
-    match keyring_entry().and_then(|e| e.get_password()) {
-        Ok(key) => {
-            *KEYRING_KEY.lock().unwrap() = Some(key.clone());
-            Some(key)
-        }
-        Err(keyring::Error::NoEntry) => None,
-        Err(e) => {
-            tracing::debug!("OS keyring unavailable: {e}");
-            None
-        }
+/// Distinguish a missing key from an unavailable credential store.
+fn read_entry(entry: &keyring::Entry) -> keyring::Result<Option<String>> {
+    match entry.get_password() {
+        Ok(key) => Ok(Some(key)),
+        Err(keyring::Error::NoEntry) => Ok(None),
+        Err(error) => Err(error),
     }
 }
 
-/// The keyring session key, created on first use.
-///
+/// Never create or replace a credential after an uncertain read.
+fn confirmed_get_or_create<E>(existing: Result<Option<String>, E>, create: impl FnOnce() -> Result<String, E>) -> Result<String, E> {
+    match existing? { Some(key) => Ok(key), None => create() }
+}
+
+/// The stored keyring session key, if reachable.
 /// Blocking (D-Bus / OS call) — call from sync code or `spawn_blocking`.
+pub fn keyring_secret() -> Option<String> {
+    if !keyring_enabled() { return None; }
+    let mut cached = KEYRING_KEY.lock().ok()?;
+    if let Some(key) = cached.as_ref() { return Some(key.clone()); }
+    match keyring_entry().and_then(|entry| read_entry(&entry)) {
+        Ok(Some(key)) => { *cached = Some(key.clone()); Some(key) }
+        Ok(None) => None,
+        Err(error) => { tracing::debug!("OS keyring unavailable: {error}"); None }
+    }
+}
+
+/// The keyring session key, created on first use only after a confirmed missing entry.
+/// Hold the process-local lock across read and write so concurrent callers cannot replace it.
 pub fn keyring_secret_or_create() -> Option<String> {
-    if !keyring_enabled() {
-        return None;
-    }
-    if let Some(key) = keyring_secret() {
-        return Some(key);
-    }
-    let mut raw = [0u8; 32];
-    rand::fill(&mut raw[..]);
-    let key = hex::encode(raw);
-    match keyring_entry().and_then(|e| e.set_password(&key)) {
-        Ok(()) => {
-            *KEYRING_KEY.lock().unwrap() = Some(key.clone());
+    if !keyring_enabled() { return None; }
+    let mut cached = KEYRING_KEY.lock().ok()?;
+    if let Some(key) = cached.as_ref() { return Some(key.clone()); }
+    let result = keyring_entry().and_then(|entry| {
+        confirmed_get_or_create(read_entry(&entry), || {
+            let mut raw = [0u8; 32];
+            rand::fill(&mut raw[..]);
+            let key = hex::encode(raw);
+            entry.set_password(&key)?;
             tracing::info!("created an OS keyring key for session.json");
-            Some(key)
-        }
-        Err(e) => {
-            tracing::warn!("could not store a session key in the OS keyring: {e}");
-            None
-        }
+            Ok(key)
+        })
+    });
+    match result {
+        Ok(key) => { *cached = Some(key.clone()); Some(key) }
+        Err(error) => { tracing::warn!("OS session key unavailable; existing key was not replaced: {error}"); None }
     }
+}
+
+#[cfg(test)]
+#[test]
+fn existing_key_or_read_error_never_calls_create() {
+    assert_eq!(confirmed_get_or_create::<()>(Ok(Some("existing".into())), || panic!("must not write")), Ok("existing".into()));
+    assert_eq!(confirmed_get_or_create(Err::<Option<String>, _>("unavailable"), || panic!("must not write")), Err("unavailable"));
+    assert_eq!(confirmed_get_or_create::<()>(Ok(None), || Ok("new".into())), Ok("new".into()));
+    assert_eq!(confirmed_get_or_create(Ok(None), || Err("write failed")), Err("write failed"));
 }
 
 #[cfg(test)]

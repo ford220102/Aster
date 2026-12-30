@@ -255,8 +255,8 @@ pub fn run_task_request() -> bool {
 
 fn schtasks(args: &[&str]) -> bool {
     use std::os::windows::process::CommandExt;
-    let Some(system) = std::env::var_os("SystemRoot") else { return false };
-    std::process::Command::new(Path::new(&system).join("System32").join("schtasks.exe"))
+    let Some(system_tool) = crate::system_paths::system_executable("schtasks.exe") else { return false };
+    std::process::Command::new(system_tool)
         .args(args)
         .stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null())
         .creation_flags(windows_sys::Win32::System::Threading::CREATE_NO_WINDOW)
@@ -273,8 +273,8 @@ pub(crate) fn run_task() -> bool {
 /// The task's definition as schtasks prints it (UTF-16 or the console's code page).
 fn task_xml() -> Option<String> {
     use std::os::windows::process::CommandExt;
-    let system = std::env::var_os("SystemRoot")?;
-    let out = std::process::Command::new(Path::new(&system).join("System32").join("schtasks.exe"))
+    let system_tool = crate::system_paths::system_executable("schtasks.exe")?;
+    let out = std::process::Command::new(system_tool)
         .args(["/Query", "/TN", TASK, "/XML"])
         .stdin(std::process::Stdio::null()).stderr(std::process::Stdio::null())
         .creation_flags(windows_sys::Win32::System::Threading::CREATE_NO_WINDOW)
