@@ -2006,7 +2006,10 @@ mod tests {
     fn the_own_screen_of_a_game_is_remembered_until_it_goes_wrong() {
         // A book of an older Aster has none, and one without is written as before.
         let mut book: Book = serde_json::from_str(r#"{"on":true,"known":["steam:1"]}"#).unwrap();
-        assert!(book.own.is_empty() && !serde_json::to_string(&book).unwrap().contains("own"));
+        // Check the serialized field, not a substring: the existing "known"
+        // property also contains the letters "own".
+        let serialized = serde_json::to_value(&book).unwrap();
+        assert!(book.own.is_empty() && serialized.get("own").is_none());
         book.own.insert("steam:1".into(), [1920, 1080, 60]);
         book.own.insert("steam:2".into(), [640, 480, 60]);
         let again: Book = serde_json::from_str(&serde_json::to_string(&book).unwrap()).unwrap();
