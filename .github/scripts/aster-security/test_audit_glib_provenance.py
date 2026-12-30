@@ -68,5 +68,21 @@ class ProvenanceTests(unittest.TestCase):
                 self.assertIn("cannot replace build lock or vendor files", run.stderr)
                 self.assertEqual(forbidden.read_bytes(), before)
 
+    def test_audit_mirror_rejects_symlink_output(self):
+        import subprocess
+        import sys
+        script = ROOT / ".github/scripts/aster-security/audit_glib_provenance.py"
+        with tempfile.TemporaryDirectory() as td:
+            redirected = Path(td) / "mirror.lock"
+            redirected.symlink_to(LOCK)
+            before = LOCK.read_bytes()
+            run = subprocess.run(
+                [sys.executable, "-B", str(script), "--vendor", str(VENDOR),
+                 "--lock", str(LOCK), "--output", str(redirected)],
+                capture_output=True, text=True, check=False,
+            )
+            self.assertNotEqual(run.returncode, 0)
+            self.assertEqual(LOCK.read_bytes(), before)
+
 if __name__ == "__main__":
     unittest.main()
