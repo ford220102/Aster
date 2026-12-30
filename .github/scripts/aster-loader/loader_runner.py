@@ -78,7 +78,10 @@ def checked_target(args, environ, platform=sys.platform):
     if (platform != "win32" or environ.get("GITHUB_ACTIONS") != "true"
             or environ.get("RUNNER_OS") != "Windows"
             or environ.get("GITHUB_REPOSITORY") != "ford220102/Aster"
-            or environ.get("GITHUB_REF") != "refs/heads/qa/dot-elevated-security-20261230"):
+            or environ.get("GITHUB_REF") not in (
+                "refs/heads/qa/dot-elevated-security-20261230",
+                "refs/heads/qa/windows-qual-a63cbb5-20261230",
+            )):
         raise RuntimeError("loader snaps are restricted to the isolated Aster CI")
     if len(args) == 0:
         raise ValueError("missing Cargo test executable")

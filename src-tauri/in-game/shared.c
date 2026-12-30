@@ -30,18 +30,26 @@ void block_state(Block *block, LONG state, LONG reason) {
     if (block->state != state) InterlockedExchange(&block->state, state);
 }
 
-void block_frame(Block *block, uint32_t width, uint32_t height) {
+void block_frame_count(Block *block, uint32_t width, uint32_t height) {
     LARGE_INTEGER now;
     QueryPerformanceCounter(&now);
     block->width = (LONG)width;
     block->height = (LONG)height;
     InterlockedExchange64(&block->last, now.QuadPart);
     InterlockedIncrement(&block->frames);
+}
+
+void block_turn(Block *block) {
     // Windows lets nobody take the front from the program that has it, unless that one agrees.
     if (block->turn == 1) {
         AllowSetForegroundWindow(block->aster);
         InterlockedExchange(&block->turn, 2);
     }
+}
+
+void block_frame(Block *block, uint32_t width, uint32_t height) {
+    block_frame_count(block, width, height);
+    block_turn(block);
 }
 
 int64_t block_now(void) {

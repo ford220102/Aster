@@ -12,13 +12,30 @@ const MAX_MANIFEST: usize = 256 * 1024 * 1024;
 pub struct File {
     pub path: String,
     pub size: u64,
-    /// 0 = SHA-256, 1 = SHAKE-128 (unseen in practice).
+    /// 0 = SHA-256. 1 = SHAKE-128, which this client cannot verify and rejects.
     pub hash_algorithm: u32,
     pub hash: Vec<u8>,
 }
 
 impl File {
     pub fn hash_hex(&self) -> String { self.hash.iter().map(|b| format!("{b:02x}")).collect() }
+
+    /// Aster implements only SHA-256 (algorithm 0). A known but unimplemented
+    /// algorithm is not a size-only integrity check; do not install such a file.
+    pub(crate) fn require_sha256(&self) -> R<()> {
+        match self.hash_algorithm {
+            0 if self.hash.len() == 32 => Ok(()),
+            0 => Err(Error::Format("file SHA-256 digest length")),
+            1 => Err(Error::Unsupported("SHAKE-128 file hash verification is not implemented")),
+            _ => Err(Error::Unsupported("file hash algorithm")),
+        }
+    }
+
+    /// Both resume/update checks and newly downloaded bytes must match the complete
+    /// verified digest and size, including a zero-length file with its real digest.
+    pub(crate) fn verifies_download(&self, bytes: u64, digest: &[u8]) -> bool {
+        self.require_sha256().is_ok() && bytes == self.size && self.hash.as_slice() == digest
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -26,6 +43,10 @@ pub struct Manifest { pub files: Vec<File>, pub dirs: Vec<String> }
 
 impl Manifest {
     pub fn size(&self) -> u64 { self.files.iter().map(|f| f.size).sum() }
+
+    pub(crate) fn require_sha256(&self) -> R<()> {
+        self.files.iter().try_for_each(File::require_sha256)
+    }
 }
 
 #[derive(Debug, PartialEq)]
@@ -54,6 +75,9 @@ impl<'a> Proto<'a> {
         for shift in (0..64).step_by(7) {
             let b = *self.data.get(self.pos).ok_or(Error::Format("varint"))?;
             self.pos += 1;
+            // The final byte of a u64 varint contains only bit 63. Overflow
+            // must not wrap an unrecognized enum back to algorithm zero.
+            if shift == 63 && b > 1 { return Err(Error::Format("varint overflow")); }
             out |= ((b & 0x7F) as u64) << shift;
             if b & 0x80 == 0 { return Ok(out); }
         }
@@ -118,10 +142,16 @@ fn file(data: &[u8]) -> R<File> {
         match (n, v) {
             (1, Value::Bytes(b)) => f.path = text(b)?,
             (3, Value::Varint(s)) => f.size = s,
-            (5, Value::Bytes(b)) => (f.hash_algorithm, f.hash) = algorithm_and_value(b).map(|(a, h)| (a as u32, h))?,
+            (5, Value::Bytes(b)) => {
+                let (algorithm, hash) = algorithm_and_value(b)?;
+                f.hash_algorithm = u32::try_from(algorithm).map_err(|_| Error::Unsupported("file hash algorithm"))?;
+                f.hash = hash;
+                f.require_sha256()?;
+            }
             _ => {}
         }
     }
+    f.require_sha256()?;
     Ok(f)
 }
 
@@ -314,4 +344,59 @@ mod tests {
         assert_eq!(safe_relative("Bin\\x.dll").unwrap(), vec!["Bin", "x.dll"]);
         for bad in ["..\\x", "\\x", "C:x", ""] { assert!(safe_relative(bad).is_none()); }
     }
+    fn hash_fixture(algorithm: Option<u64>, hash: Option<&[u8]>, size: u64) -> Vec<u8> {
+        let mut f = Vec::new(); field_bytes(1, b"Bin/game.dat", &mut f); field_varint(3, size, &mut f);
+        if algorithm.is_some() || hash.is_some() {
+            let mut h = Vec::new();
+            if let Some(algorithm) = algorithm { field_varint(1, algorithm, &mut h); }
+            if let Some(hash) = hash { field_bytes(2, hash, &mut h); }
+            field_bytes(5, &h, &mut f);
+        }
+        let mut pkg = Vec::new(); field_bytes(2, &f, &mut pkg);
+        let mut body = Vec::new(); field_bytes(1, &pkg, &mut body);
+        let mut head = Vec::new(); let mut h = Vec::new();
+        field_varint(1, 0, &mut h); field_bytes(2, &Sha256::digest(&body), &mut h); field_bytes(2, &h, &mut head);
+        let mut out = (head.len() as u32).to_be_bytes().to_vec(); out.extend(head); out.extend(body); out
+    }
+
+    #[test]
+    fn sha256_algorithm_and_digest_are_required_for_every_file() {
+        let hash = Sha256::digest(b"good");
+        for algorithm in [1, 2, u32::MAX as u64, 1u64 << 32, u64::MAX] {
+            assert!(parse(&hash_fixture(Some(algorithm), Some(&hash), 4)).is_err(), "Unsupported algorithm {algorithm}");
+        }
+    }
+
+    #[test]
+    fn absent_or_malformed_digests_are_not_admitted() {
+        for hash in [None, Some(&[0u8; 0][..]), Some(&[0u8; 31][..]), Some(&[0u8; 33][..])] {
+            assert!(parse(&hash_fixture(Some(0), hash, 4)).is_err(), "Malformed digest");
+        }
+        assert!(parse(&hash_fixture(None, None, 4)).is_err(), "Missing entire hash message");
+    }
+
+    #[test]
+    fn protobuf_algorithm_varint_cannot_wrap_to_sha256() {
+        // A varint overflowing u64 (bit 64 set) must not wrap to zero.
+        let mut raw = vec![0x80; 9]; raw.push(0x02);
+        assert!(Proto::new(&raw).varint().is_err());
+        let mut valid = vec![0xff; 9]; valid.push(0x01);
+        assert_eq!(Proto::new(&valid).varint().unwrap(), u64::MAX);
+    }
+
+    #[test]
+    fn sha256_explicit_default_and_empty_file_remain_valid() {
+        let hash = Sha256::digest(b"good");
+        for algorithm in [Some(0), None] {
+            let manifest = parse(&hash_fixture(algorithm, Some(&hash), 4)).unwrap();
+            assert_eq!(manifest.files.len(), 1);
+            assert_eq!(manifest.files[0].hash_algorithm, 0);
+            assert_eq!(manifest.files[0].hash, hash.to_vec());
+        }
+        let empty = Sha256::digest(b"");
+        let manifest = parse(&hash_fixture(Some(0), Some(&empty), 0)).unwrap();
+        assert_eq!(manifest.files[0].size, 0);
+        assert_eq!(manifest.files[0].hash, empty.to_vec());
+    }
+
 }

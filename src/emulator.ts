@@ -117,6 +117,9 @@ export const emulatorPresets: EmulatorPreset[] = [
   { id: "mame", name: "MAME", system: "Arcade", extensions: ["zip", "7z"],
     arguments: ["{romName}", "-rompath", "{romDir};roms"], kind: "files", download: "https://www.mamedev.org/release.html",
     guide: "https://docs.mamedev.org/" },
+  // External-only opt-in profile; never part of managed install/native settings.
+  { id: "sharpemu", name: "SharpEmu (PS5 experimental)", system: "PlayStation 5", extensions: ["bin"],
+    arguments: ["{rom}", "--log-file"], kind: "files", download: "https://github.com/sharpemu/sharpemu/releases/tag/v0.0.10-release.2" },
   { id: "custom", name: "", system: "", extensions: [], arguments: ["{rom}"], kind: "files" },
 ];
 
@@ -124,7 +127,7 @@ export const emulatorPresets: EmulatorPreset[] = [
 export const romFormat = (path: string) => /\.([^.\\/]+)$/.exec(path)?.[1].toLowerCase() ?? "god";
 
 function nativeProfile({ id, name, executable, extensions, arguments: args, kind, preset }: EmulatorProfile): EmulatorProfile {
-  const nativePreset = preset === "eden" || preset === "vita3k" || (preset === "retroarch" && extensions.some(ext => /^\.?gba$/i.test(ext.trim())))
+  const nativePreset = preset === "sharpemu" || preset === "eden" || preset === "vita3k" || (preset === "retroarch" && extensions.some(ext => /^\.?gba$/i.test(ext.trim())))
     ? preset : undefined;
   return { id, name, executable, extensions, arguments: args, kind, preset: nativePreset };
 }

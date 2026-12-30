@@ -1282,7 +1282,8 @@ export async function readMovedGames() {
   const work = settingsSave.catch(() => {}).then(async () => {
     const aster = (await api.getSettings()).aster;
     set(({ settings }) => settings ? { settings: { ...settings, aster: { ...settings.aster,
-      emulation: aster?.emulation, emulatorProfiles: aster?.emulatorProfiles, gameMedia: aster?.gameMedia } } } : {});
+      emulation: aster?.emulation, emulatorProfiles: aster?.emulatorProfiles, gameMedia: aster?.gameMedia,
+      gameProgress: aster?.gameProgress } } } : {});
   });
   settingsSave = work.catch(() => {});
   await work.catch(() => {});

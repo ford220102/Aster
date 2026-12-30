@@ -1,6 +1,7 @@
 import type { Catalog } from "../i18n";
 
 const rows = [
+  ["PlayStation 5", "PlayStation 5", "PlayStation 5", "PlayStation 5", "PlayStation 5", "PlayStation 5"],
   ["Add new consoles", "Aggiungi nuove console", "Ajouter de nouvelles consoles", "Neue Konsolen hinzufügen", "Añadir nuevas consolas", "Добавить новые консоли"],
   ["Scan your existing ROM folders for new consoles.", "Cerca nuove console nelle cartelle delle ROM già configurate.", "Rechercher de nouvelles consoles dans les dossiers de ROM déjà configurés.", "Die vorhandenen ROM-Ordner nach neuen Konsolen durchsuchen.", "Busca nuevas consolas en las carpetas de ROM ya configuradas.", "Поиск новых консолей в настроенных папках с ROM."],
   ["I’ll download the system files I can and set up the BIOS files you already have.","Scarico i file di sistema disponibili e preparo i BIOS che hai già.","Je télécharge les fichiers système disponibles et je configure les BIOS que tu as déjà.","Ich lade die verfügbaren Systemdateien herunter und richte deine vorhandenen BIOS-Dateien ein.","Descargo los archivos del sistema disponibles y preparo las BIOS que ya tienes.","Скачаю доступные системные файлы и настрою те BIOS, которые у тебя уже есть."],

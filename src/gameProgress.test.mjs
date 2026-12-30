@@ -41,7 +41,7 @@ test("all four explicit statuses are available for the controller dropdown, and 
   const field = readFileSync(new URL("./components/GameChoiceField.tsx",import.meta.url),"utf8");
   const library=readFileSync(new URL("./views/Library.tsx",import.meta.url),"utf8");
   assert.match(source,/item.id === "property-progress"\) return <GameChoiceField/);
-  assert.match(source,/options=\{\[\{ id: "", label: t\("None"\) \}/);
+  assert.match(source,/options=\{\[\{ id: "", label: t\("No status"\) \}/);
   assert.match(source,/!progressOpen/);
   assert.match(source,/commitSettings\(settings => \(\{/);
   assert.match(field,/action === "b".*onClose/);

@@ -950,8 +950,7 @@ mod tests {
 /// leave the previous on-disk profile byte-for-byte unchanged.
 fn save_user_value<T: Serialize>(path: &Path, user: &T) -> Result<(), String> {
     let bytes = serde_json::to_vec(user).map_err(|error| error.to_string())?;
-    let tmp = path.with_extension("json.tmp");
-    write_through(&tmp, &bytes).and_then(|()| fs::rename(&tmp, path))
+    atomic_write::write(path, &bytes, true, |fresh, destination| fs::rename(fresh, destination))
         .map_err(|_| "Could not save changes".into())
 }
 
@@ -978,28 +977,21 @@ mod credential_write_tests {
         fs::write(&path, previous).unwrap();
         assert!(save_user_value(&path, &FailedProtection).is_err());
         assert_eq!(fs::read(&path).unwrap(), previous);
-        assert!(!path.with_extension("json.tmp").exists());
+        assert_eq!(fs::read_dir(&dir).unwrap().count(), 1);
         fs::remove_dir_all(dir).unwrap();
     }
 }
 
-/// Writes through a temp file so a crash mid-write never truncates the original.
-/// Flushed to the disk before it takes the original's place: a power cut must not leave an empty file.
-fn write_through(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
-    use std::io::Write;
-    let mut file = fs::File::create(path)?;
-    file.write_all(bytes)?;
-    file.sync_all()
-}
+#[path = "store_atomic_write.rs"]
+mod atomic_write;
+#[cfg(test)]
+#[path = "store_atomic_write_tests.rs"]
+mod atomic_write_tests;
 
-/// The new contents or the old ones, never half of them: a power cut in the middle leaves the file as it was.
+/// Replace only after a fresh private sibling has been written and synced.
+/// A failed write never opens the destination for truncation.
 pub(crate) fn write_whole(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
-    let mut name = path.as_os_str().to_owned();
-    name.push(".aster-new");
-    let fresh = PathBuf::from(name);
-    let written = write_through(&fresh, bytes).and_then(|()| fs::rename(&fresh, path));
-    if written.is_err() { let _ = fs::remove_file(&fresh); }
-    written
+    atomic_write::write(path, bytes, true, |fresh, destination| fs::rename(fresh, destination))
 }
 
 pub(crate) fn write_json<T: Serialize>(path: &Path, value: &T) {
@@ -1007,11 +999,10 @@ pub(crate) fn write_json<T: Serialize>(path: &Path, value: &T) {
 }
 
 fn write_bytes(path: &Path, bytes: &[u8]) {
-    let tmp = path.with_extension("json.tmp");
     // The large cache can be rebuilt and is written often; what the player made can't, however large it is.
     let rebuilt = bytes.len() >= 1024 * 1024 && path.file_name().is_some_and(|name| name == CACHE_FILE);
-    let written = if rebuilt { fs::write(&tmp, bytes) } else { write_through(&tmp, bytes) };
-    if written.is_ok() {
-        let _ = fs::rename(&tmp, path);
+    if let Err(error) = atomic_write::write(path, bytes, !rebuilt, |fresh, destination| fs::rename(fresh, destination)) {
+        let name = path.file_name().unwrap_or_default().to_string_lossy();
+        crate::log::warn(&format!("saved data: {name} not written ({error})"));
     }
 }

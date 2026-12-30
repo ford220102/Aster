@@ -297,6 +297,7 @@ img { display: block; }
     linear-gradient(90deg, rgb(var(--bg-scrim) / .92) 0%, rgb(var(--bg-scrim) / .74) 32%, rgb(var(--bg-scrim) / .3) 58%, rgb(var(--bg-scrim) / 0) 72%),
     linear-gradient(0deg, rgb(var(--bg-scrim) / .97) 0%, rgb(var(--bg-scrim) / .7) 24%, rgb(var(--bg-scrim) / 0) 50%);
 }
+.aster-console-blue .bg-shade { --bg-scrim: 7 19 39; }
 .bg-dim .bg-image { inset: -10%; animation: none; filter: blur(3.4rem) saturate(0.85) brightness(0.24); }
 /* Behind lists the art is only a tint: one flat veil of canvas, no vignette. */
 .bg-dim .bg-shade { background: rgb(var(--bg-scrim) / .62); }

@@ -98,6 +98,8 @@ typedef struct { uint32_t left, top, right, bottom; } Span;
 
 Block *block_open(const wchar_t *name);
 int block_alive(const Block *block);
+void block_frame_count(Block *block, uint32_t width, uint32_t height);
+void block_turn(Block *block);
 void block_frame(Block *block, uint32_t width, uint32_t height);
 void block_state(Block *block, LONG state, LONG reason);
 int64_t block_now(void);

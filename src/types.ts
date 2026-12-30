@@ -274,7 +274,7 @@ export interface Settings {
 }
 
 export type HeroMode = "fit" | "full";
-export type ThemeMode = "dark" | "light";
+export type ThemeMode = "dark" | "light" | "console-blue";
 export type BuiltinTab = "home" | "tonight" | "apps" | "library" | "emulation" | "steam" | "gamepass" | "xboxstore" | "music" | "spotify" | "youtubeMusic" | "streaming" | "news" | "discord" | "settings";
 export type TabRuleKind = "title" | "source" | "installed" | "favorite" | "played" | "unplayed" | "tag" | "folder" | "minutes" | "size";
 export type TabRule = { kind: TabRuleKind; value?: string; exclude?: boolean };

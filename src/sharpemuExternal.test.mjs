@@ -1,0 +1,32 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { runInNewContext } from "node:vm";
+import { stripTypeScriptTypes } from "node:module";
+import test from "node:test";
+const read = f => readFileSync(new URL(f, import.meta.url), "utf8");
+const src = read("./emulator.ts");
+const ui = read("./components/EmulatorProfiles.tsx");
+const code = src.slice(src.indexOf("export const emulatorPresets:"), src.indexOf("/** Whose logo"));
+const extracted = code.replaceAll("export ", "").replace(/const usePortableEmulatorDownload = .*;\n/, "");
+const create = src.slice(src.indexOf("export const createEmulatorProfile"), src.indexOf("export function parseRomExtensions")).replace("export ", "");
+const model = runInNewContext(stripTypeScriptTypes(extracted + create + `\n({emulatorPresets, nativeProfile, createEmulatorProfile, canInstallEmulator})`), {crypto:{randomUUID:()=>"fixture-id"}});
+const asJson = v => JSON.parse(JSON.stringify(v));
+test("SharpEmu is explicit external-only and passes its fixed identity to native import", () => {
+  const p = model.emulatorPresets.find(x=>x.id === "sharpemu");
+  assert.ok(p.name.includes("experimental"));
+  assert.equal(model.canInstallEmulator(p.id), false);
+  assert.equal(p.download, "https://github.com/sharpemu/sharpemu/releases/tag/v0.0.10-release.2");
+  const draft = model.createEmulatorProfile(p);
+  assert.equal(draft.executable, "");
+  assert.equal(draft.preset, "sharpemu");
+  assert.deepEqual(asJson(draft.extensions), ["bin"]);
+  assert.deepEqual(asJson(draft.arguments), ["{rom}","--log-file"]);
+  assert.equal(model.nativeProfile(draft).preset, "sharpemu");
+  assert.equal(model.nativeProfile(model.createEmulatorProfile(model.emulatorPresets.find(x=>x.id === "custom"))).preset, undefined);
+});
+test("manual emulator UI offers explicit review, not managed update nor native controls", () => {
+  assert.match(ui, /detectPreset === "custom" \|\| detectPreset === "sharpemu"/);
+  assert.match(ui, /profile\.preset === "sharpemu" \? \[\{ id: "import", label: t\("Choose a ROM folder"\)/);
+  assert.match(ui, /flatEdit && draft\.preset === "sharpemu" \? \[\{ id: "save"/);
+  assert.match(ui, /onGraphics && profile\.preset !== "sharpemu"/);
+});

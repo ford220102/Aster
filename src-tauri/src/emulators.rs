@@ -7,6 +7,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 #[path = "rom_discovery.rs"]
 pub(crate) mod rom_discovery;
+#[path = "experimental_ps5.rs"]
+mod experimental_ps5;
 #[path = "emulation_moves.rs"]
 pub(crate) mod moves;
 #[cfg(windows)]
@@ -1241,8 +1243,14 @@ impl Profile {
             !self.arguments.iter().any(|arg| ["{rom}", "{romName}", "{romDir}"].iter().any(|slot| arg.contains(slot))) {
             return Err("Invalid emulator profile".into());
         }
+        if self.preset == "sharpemu" && !experimental_ps5::profile_contract(&self.kind, &self.extensions, &self.arguments, self.auto_system_files) {
+            return Err("Invalid emulator profile".into());
+        }
         if require_executable || !self.executable.is_empty() {
             let executable = Path::new(&self.executable);
+            if self.preset == "sharpemu" && !experimental_ps5::executable(executable) {
+                return Err("Choose the emulator executable".into());
+            }
             if !executable.is_absolute() || !executable.is_file() || extension(executable) != "exe" {
                 return Err("Choose the emulator executable".into());
             }
@@ -2503,6 +2511,7 @@ fn profile_system_archive(profile: &Profile, path: &Path) -> bool {
 
 fn profile_rom_title(profile: &Profile, formats: &HashSet<String>, path: &Path) -> Option<String> {
     let format = extension(path);
+    if profile.preset == "sharpemu" { return experimental_ps5::title(path); }
     if profile.preset == "eden" && (format == "nca" || rom_discovery::switch2_path(path)) { return None; }
     if profile.preset == "vita3k" {
         return formats.contains(&format).then(|| crate::vita3k_launch::title(path)).flatten().map(|title| title.name);
@@ -2961,6 +2970,7 @@ fn validate_rom(raw: &str, profile: &Profile) -> Result<PathBuf, String> {
 fn validate_rom_with_title(raw: &str, profile: &Profile) -> Result<(PathBuf, Option<String>), String> {
     let extensions = profile.validate(true)?;
     let path = Path::new(raw);
+    if profile.preset == "sharpemu" && !experimental_ps5::plain_local(path) { return Err("Choose a local ROM file".into()); }
     if rom_discovery::network_rom_path(path) { return Err(rom_discovery::NETWORK_ROM_FOLDER.into()); }
     if !path.is_absolute() || (cfg!(windows) && raw.starts_with(r"\\")) {
         return Err("Choose a local ROM file".into());
@@ -3081,6 +3091,27 @@ pub(crate) fn game_for_launch(app: &AppHandle, game: &Game) -> Result<Option<Emu
         let vita_title = (profile.preset == "vita3k").then(|| crate::vita3k_launch::stored_title(&custom.args)).flatten().map(str::to_owned);
         (profile.clone(), rom.clone(), platform, graphics, game_graphics.is_some(), audio, vita_title)
     };
+    // Experimental external adapter: no Aster-managed configuration, firmware,
+    // retro credentials, additional flags, or automatic changes to game files.
+    if profile.preset == "sharpemu" {
+        let path = validate_rom(&rom, &profile)?;
+        let binary = Path::new(&profile.executable).canonicalize().map_err(|_| "Choose the emulator executable")?;
+        if !experimental_ps5::executable(&binary) { return Err("Choose the emulator executable".into()); }
+        if !crate::launch_arguments::configured(app, game)?.is_empty() { return Err("Invalid launch options".into()); }
+        let executable = display_path(&binary);
+        let rom = display_path(&path);
+        let args = profile.launch_arguments(Path::new(&rom));
+        let cwd = Path::new(&executable).parent().and_then(Path::to_str).map(str::to_owned);
+        let mut updated = game.clone();
+        updated.launch = crate::model::Launch::Exe { path: executable, args, cwd };
+        updated.emulated_title_path = Some(rom);
+        // No PS5 platform catalog, trophies, or compatibility claim yet.
+        updated.emulation_platform = None;
+        updated.installed = true;
+        updated.size_bytes = fs::metadata(&path).ok().map(|meta| meta.len());
+        return Ok(Some(EmulatorLaunch { game: updated, video_cleanup: None, _video_launch: None, _native_launch: native_launch,
+            #[cfg(windows)] check_startup_dialog: false }));
+    }
     // Andrea, 11 Dec (E59): the RetroAchievements sign-in reaches an emulator set up after it, at its first game.
     if let Some((user, token)) = { let user = state.user.lock().unwrap(); (!user.accounts.retro_token.is_empty())
         .then(|| (user.accounts.retro_user.clone(), user.accounts.retro_token.clone())) } {

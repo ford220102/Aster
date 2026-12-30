@@ -32,7 +32,7 @@ import { AddGame } from "../components/AddGame";
 import { useNvidiaControls } from "../components/nvidiaControls";
 import { useRadeonControls, type RadeonScale } from "../components/amdControls";
 import { AsterBackupPanel } from "../components/AsterBackupPanel";
-import { AccentSwatches, appearanceAccents, appearanceThemes, accentChoice, ThemeCards, themeChoice } from "../components/AppearanceChoices";
+import { AccentSwatches, appearanceAccents, appearanceThemeLabel, settingsAppearanceThemes, accentChoice, ThemeCards, themeChoice } from "../components/AppearanceChoices";
 import { AmazonGamesIcon } from "../components/AmazonGamesIcon";
 import { AsterCredits } from "../components/AsterCredits";
 import { ModeIcon } from "../components/AsterIcon";
@@ -737,7 +737,7 @@ export function Settings({ active }: { active: boolean }) {
         [["auto", t("Automatic")], ...KEYBOARD_LAYOUTS] as const,
         (layout) => set({ keyboardLayout: layout === "auto" ? undefined : layout })),
       { kind: "group", label: t("Appearance") },
-      ...appearanceThemes.map(([theme, label]): Row => ({ kind: "button", id: themeChoice(theme), label: t(label), run: () => changePreference(setAsterTheme(theme)) })),
+      ...settingsAppearanceThemes.map(([theme, label]): Row => ({ kind: "button", id: themeChoice(theme), label: appearanceThemeLabel(theme, label), run: () => changePreference(setAsterTheme(theme)) })),
       ...appearanceAccents.map(([label, accent]): Row => ({ kind: "button", id: accentChoice(accent), label: t(label), run: () => set({ accent }) })),
       { kind: "button", id: "tabs", label: t("Manage tabs"), run: () => setFlow("tabs") },
       { kind: "toggle", id: "game-counts", label: t("Show game counts in collections"), value: prefs?.showCollectionCounts !== false,
@@ -1497,7 +1497,7 @@ export function Settings({ active }: { active: boolean }) {
                 onFocus={() => { setRowId(item.id); setZone("rows"); }} onOpen={() => activate(item)}
                 onFocusOption={setChoiceFocus} onSelect={selectChoice} onDismiss={() => setOpenChoice(null)} />;
               if (item.id.startsWith("theme:") || item.id.startsWith("accent:")) {
-                return item.id !== themeChoice(appearanceThemes[0][0]) ? null : <div className="aster-settings-appearance" key="appearance">
+                return item.id !== themeChoice(settingsAppearanceThemes[0][0]) ? null : <div className="aster-settings-appearance" key="appearance">
                   <ThemeCards value={prefs?.theme ?? "dark"} bind={bindAppearance} />
                   <AccentSwatches value={prefs?.accent ?? DEFAULT_ACCENT} bind={bindAppearance} />
                 </div>;

@@ -284,22 +284,25 @@ fn target(dir: &Path, name: &str) -> Result<PathBuf, String> {
 }
 
 async fn file_matches(path: &Path, file: &amazon_manifest::File) -> bool {
+    if file.require_sha256().is_err() { return false; }
     let Ok(meta) = tokio::fs::metadata(path).await else { return false };
-    if meta.len() != file.size { return false; }
-    if file.hash_algorithm != 0 { return true; }
+    if !meta.is_file() || meta.len() != file.size { return false; }
     let path = path.to_owned();
-    let expected = file.hash.clone();
+    let file = file.clone();
     tokio::task::spawn_blocking(move || {
+        use std::io::Read;
         let mut hasher = Sha256::new();
-        let mut f = std::fs::File::open(path).ok()?;
-        std::io::copy(&mut f, &mut hasher).ok()?;
-        Some(hasher.finalize().as_slice() == expected.as_slice())
+        let mut input = std::fs::File::open(path).ok()?.take(file.size.saturating_add(1));
+        let bytes = std::io::copy(&mut input, &mut hasher).ok()?;
+        Some(file.verifies_download(bytes, hasher.finalize().as_slice()))
     }).await.ok().flatten().unwrap_or(false)
 }
 
 /// The files of `m` that `dir` lacks or holds with other content: what an update has to fetch.
 /// Every file is read and hashed, so what is left out is known to be the build's own.
 pub async fn differing(m: &Manifest, dir: &Path, cancel: &Arc<AtomicBool>) -> Result<Manifest, Failure> {
+    // Reject the whole manifest before using local bytes to plan a patch.
+    m.require_sha256().map_err(|error| error.to_string())?;
     let checks = futures::stream::iter(0..m.files.len()).map(|i| {
         let (file, cancel, path) = (m.files[i].clone(), cancel.clone(), target(dir, &m.files[i].path));
         async move {
@@ -319,21 +322,27 @@ pub async fn differing(m: &Manifest, dir: &Path, cancel: &Arc<AtomicBool>) -> Re
 /// `file_matches`, stopping at a cancel (which reads as a difference: the caller checks the flag).
 fn same_content(path: &Path, file: &amazon_manifest::File, cancel: &AtomicBool) -> bool {
     use std::io::Read;
+    if file.require_sha256().is_err() { return false; }
     let Ok(meta) = std::fs::metadata(path) else { return false };
     if !meta.is_file() || meta.len() != file.size { return false; }
-    if file.hash_algorithm != 0 { return true; }
-    let Ok(mut input) = std::fs::File::open(path) else { return false };
+    let Ok(input) = std::fs::File::open(path) else { return false };
+    let mut input = input.take(file.size.saturating_add(1));
     let mut hasher = Sha256::new();
     let mut buffer = vec![0u8; 256 * 1024];
+    let mut bytes = 0u64;
     loop {
         if cancel.load(Ordering::Acquire) { return false; }
         match input.read(&mut buffer) {
             Ok(0) => break,
-            Ok(read) => hasher.update(&buffer[..read]),
+            Ok(read) => {
+                let Some(next) = bytes.checked_add(read as u64).filter(|next| *next <= file.size) else { return false; };
+                bytes = next;
+                hasher.update(&buffer[..read]);
+            }
             Err(_) => return false,
         }
     }
-    hasher.finalize().as_slice() == file.hash.as_slice()
+    file.verifies_download(bytes, hasher.finalize().as_slice())
 }
 
 /// Download counters shared with whoever reports progress.
@@ -341,6 +350,9 @@ fn same_content(path: &Path, file: &amazon_manifest::File, cancel: &AtomicBool) 
 pub struct Counters { pub done: AtomicU64, pub total: AtomicU64 }
 
 async fn fetch_file(http: &Client, base: &Url, dir: &Path, f: &amazon_manifest::File, cancel: &AtomicBool, counters: &Counters) -> Result<(), Failure> {
+    // A caller can also construct a Manifest in memory (e.g. an update plan).
+    // Never touch the destination or start a retry for an unverifiable file.
+    f.require_sha256().map_err(|error| error.to_string())?;
     let path = target(dir, &f.path)?;
     if let Some(parent) = path.parent() { tokio::fs::create_dir_all(parent).await.map_err(|_| "Couldn't write the game files")?; }
     if file_matches(&path, f).await { counters.done.fetch_add(f.size, Ordering::Relaxed); return Ok(()); }
@@ -367,7 +379,7 @@ async fn fetch_file(http: &Client, base: &Url, dir: &Path, f: &amazon_manifest::
             }
             out.flush().await.map_err(|_| "Couldn't write the game files")?;
             drop(out);
-            if written != f.size || (f.hash_algorithm == 0 && hasher.finalize().as_slice() != f.hash.as_slice()) {
+            if !f.verifies_download(written, hasher.finalize().as_slice()) {
                 return Err("Amazon download failed verification".into());
             }
             tokio::fs::rename(&partial, &path).await.map_err(|_| Failure::from("Couldn't write the game files"))
@@ -385,6 +397,9 @@ async fn fetch_file(http: &Client, base: &Url, dir: &Path, f: &amazon_manifest::
 /// Downloads every file of the build into `dir`, verifying each against the manifest.
 /// Files already present with the right hash are kept: a stopped install resumes.
 pub async fn install(http: &Client, base: &Url, m: &Manifest, dir: &Path, cancel: &AtomicBool, counters: Arc<Counters>) -> Result<(), Failure> {
+    // Validate all algorithms/digests before creating any directories or starting
+    // workers: one unsupported entry cannot leave a partial installed build.
+    m.require_sha256().map_err(|error| error.to_string())?;
     counters.total.store(m.size(), Ordering::Relaxed);
     for d in &m.dirs {
         if let Ok(path) = target(dir, d) { tokio::fs::create_dir_all(path).await.map_err(|_| "Couldn't write the game files")?; }
@@ -489,4 +504,40 @@ mod tests {
         assert_eq!(below(&base, "manifest.proto").path(), "/builds/abc/manifest.proto");
         assert_eq!(hardware_hash("S").len(), 64);
     }
+
+    #[tokio::test]
+    async fn unverifiable_amazon_files_do_not_resume_or_install() {
+        let stamp = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
+        let dir = std::env::temp_dir().join(format!("aster-amazon-integrity-{}-{stamp}", std::process::id()));
+        std::fs::create_dir(&dir).unwrap();
+        let path = dir.join("game.dat");
+        std::fs::write(&path, b"evil").unwrap();
+        let cancel = Arc::new(AtomicBool::new(false));
+        let sha = Sha256::digest(b"good").to_vec();
+        for (algorithm, hash) in [(0, sha[..31].to_vec()), (1, sha.clone()), (99, sha.clone())] {
+            let f = amazon_manifest::File { path: "game.dat".into(), size: 4, hash_algorithm: algorithm, hash };
+            assert!(!file_matches(&path, &f).await);
+            assert!(!same_content(&path, &f, &cancel));
+            let manifest = Manifest { files: vec![f], dirs: vec!["not-created".into()] };
+            let counters = Arc::new(Counters::default());
+            assert!(differing(&manifest, &dir, &cancel).await.is_err());
+            // No network access: the invalid manifest must fail before any URL is requested.
+            assert!(install(&Client::new(), &Url::parse("https://example.invalid/build").unwrap(), &manifest,
+                &dir, &cancel, counters.clone()).await.is_err());
+            assert!(!dir.join("not-created").exists());
+            assert_eq!(std::fs::read(&path).unwrap(), b"evil");
+            assert_eq!(counters.total.load(Ordering::Relaxed), 0);
+        }
+        let valid = amazon_manifest::File { path: "game.dat".into(), size: 4, hash_algorithm: 0, hash: sha };
+        assert!(!file_matches(&path, &valid).await);
+        assert!(!same_content(&path, &valid, &cancel));
+        std::fs::write(&path, b"good").unwrap();
+        assert!(file_matches(&path, &valid).await);
+        assert!(same_content(&path, &valid, &cancel));
+        let empty = amazon_manifest::File { path: "empty.dat".into(), size: 0, hash_algorithm: 0, hash: Sha256::digest(b"").to_vec() };
+        let empty_path = dir.join("empty.dat"); std::fs::write(&empty_path, []).unwrap();
+        assert!(file_matches(&empty_path, &empty).await && same_content(&empty_path, &empty, &cancel));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
 }

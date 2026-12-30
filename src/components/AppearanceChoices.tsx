@@ -6,6 +6,9 @@ import type { ThemeMode } from "../types";
 import "./setup-extras.css";
 
 export const appearanceThemes = [["dark", "Dark"], ["light", "Light"]] as const;
+// The two-step onboarding scene remains unchanged; the extra shell theme is opt-in in Settings.
+export const settingsAppearanceThemes = [...appearanceThemes, ["console-blue", "Blue"]] as const;
+export const appearanceThemeLabel = (theme: ThemeMode, label: string) => theme === "console-blue" ? `${t("Console")} · ${t("Blue")}` : t(label);
 export const appearanceAccents = [...ACCENTS.filter(([, color]) => color === ""), ...ACCENTS.filter(([, color]) => color !== "")];
 export const themeChoice = (theme: ThemeMode) => `theme:${theme}`;
 export const accentChoice = (color: string) => `accent:${color}`;
@@ -15,7 +18,7 @@ type Controls = { bind: (id: string) => Binding; variants?: Variants };
 
 export function ThemeCards({ value, bind, variants }: Controls & { value: ThemeMode }) {
   return <motion.div className="setup-theme-options" role="group" aria-label={t("Theme")} variants={variants}>
-    {appearanceThemes.map(([theme, label]) => {
+    {settingsAppearanceThemes.map(([theme, label]) => {
       const { className, ...events } = bind(themeChoice(theme));
       return <button type="button" key={theme} data-theme={theme} data-appearance-choice={themeChoice(theme)}
         className={`setup-theme-option ${className ?? ""}`} aria-pressed={theme === value} {...events}>
@@ -24,7 +27,7 @@ export function ThemeCards({ value, bind, variants }: Controls & { value: ThemeM
           <span className="setup-theme-preview-hero" />
           <span className="setup-theme-preview-row"><i /><i /><i /></span>
         </span>
-        <span>{t(label)}</span>
+        <span>{appearanceThemeLabel(theme, label)}</span>
       </button>;
     })}
   </motion.div>;

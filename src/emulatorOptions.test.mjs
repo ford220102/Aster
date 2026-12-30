@@ -30,6 +30,9 @@ test("all built-in emulator profiles and selectable cores have native settings",
   const source = read("./emulator.ts").split("export const emulatorPresets:")[1].split("\n];")[0];
   const presets = new Set([...source.matchAll(/\{ id: "([^"]+)", name:/g)].map(m => m[1]));
   presets.delete("custom");
+  // The explicitly external-only SharpEmu profile does not invent managed settings.
+  assert.ok(presets.delete("sharpemu"));
+  assert.ok(!rows.some(r => r.preset === "sharpemu"));
   assert.deepEqual(new Set(rows.map(r => r.preset)), presets);
   const cores = [...read("./components/EmulatorNativeSettings.tsx").matchAll(/^\s*(\w+_libretro):/gm)].map(m => m[1]);
   assert.deepEqual(new Set(rows.flatMap(r => r.core ?? [])), new Set(cores));

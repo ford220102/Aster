@@ -245,6 +245,7 @@ html[data-pointer-navigation] .setup-input-row .setup-input.setup-news-select:fo
   gap: clamp(8px, 1.1rem, 20px);
   margin-top: clamp(7px, 1.15rem, 20px);
 }
+.aster-settings-appearance .setup-theme-options { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 .setup-theme-option {
   display: grid;
   min-width: 0;
@@ -278,6 +279,12 @@ html[data-pointer-navigation] .setup-input-row .setup-input.setup-news-select:fo
   --preview-base: #e9eef7;
   --preview-surface: #d1dcee;
   --preview-ink: #33445f;
+}
+.setup-theme-option[data-theme="console-blue"] .setup-theme-preview {
+  --preview-base: #071327;
+  --preview-surface: #172e4d;
+  --preview-ink: #9ed0ff;
+  --setup-fade-accent: #9ed0ff;
 }
 .setup-theme-preview-bar {
   display: flex;

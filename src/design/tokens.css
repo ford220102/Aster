@@ -211,6 +211,43 @@
   --aster-focus-ink: var(--ui-ink-1);
 }
 
+/* An opt-in navy console palette. Keep the existing artwork, geometry and
+   navigation; the blue ring remains distinctive even if an artwork accent
+   changes. These aliases resolve in the theme, not on :root. */
+.aster-console-blue {
+  color-scheme: dark;
+  --ui-canvas: #071327;
+  --ui-surface-1: #101f38;
+  --ui-surface-2: #172e4d;
+  --ui-surface-3: #213f60;
+  --ui-veil-1: rgb(223 237 255 / .07);
+  --ui-veil-2: rgb(223 237 255 / .12);
+  --ui-veil-3: rgb(223 237 255 / .19);
+  --ui-scrim: rgb(7 19 39 / .86);
+  --ui-ink-1: #f0f6ff;
+  --ui-ink-2: #c4d6eb;
+  --ui-ink-3: #a4bad7;
+  --ui-ink-disabled: rgb(240 246 255 / .38);
+  --ui-line: rgb(223 237 255 / .14);
+  --ui-line-strong: rgb(223 237 255 / .27);
+  --ui-on-ink: #071327;
+  --ui-focus-color: #9ed0ff;
+  --ui-focus-ring: 0 0 0 var(--ui-focus-width) var(--ui-focus-color);
+  --ui-focus-halo: 0 0 .85rem rgb(74 150 255 / .56);
+  --ui-focus: var(--ui-focus-ring), var(--ui-focus-halo);
+  --focus: var(--ui-focus);
+  --bg: var(--ui-canvas);
+  --ink: var(--ui-ink-1);
+  --ink-2: var(--ui-ink-2);
+  --ink-3: var(--ui-ink-3);
+  --ink-4: var(--ui-line-strong);
+  --glass: var(--ui-veil-2);
+  --glass-hi: var(--ui-veil-3);
+  --stroke: var(--ui-line-strong);
+  --aster-focus-halo: var(--ui-focus-halo);
+  --aster-focus-ink: var(--ui-ink-1);
+}
+
 @media (prefers-reduced-motion: reduce) {
   :root {
     --ui-dur-fast: .01ms;

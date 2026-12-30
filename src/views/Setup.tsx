@@ -17,6 +17,7 @@ import { useAutomaticAccent } from "../artworkAccent";
 import { AccountFlow, steamCopy, xboxCopy } from "../components/AccountFlow";
 import { AsterBackupPanel } from "../components/AsterBackupPanel";
 import { appearanceAccents, appearanceThemes, themeChoice } from "../components/AppearanceChoices";
+import { baseTheme } from "../consoleTheme";
 import { ModeIcon } from "../components/AsterIcon";
 import { SettingsShortcutIcon } from "../components/SettingsShortcutIcon";
 import { AmazonGamesIcon } from "../components/AmazonGamesIcon";
@@ -266,7 +267,7 @@ function SetupScreen({ step, paused }: { step: number; paused: boolean }) {
   const [restoreBackup, setRestoreBackup] = useState(false);
   const reducedMotion = useReducedMotion();
   const [externalStores, setExternalStores] = useState<Partial<Record<ExternalStore, ExternalStoreStatus>>>({});
-  const [appearanceTheme, setAppearanceTheme] = useState(settings?.aster?.theme ?? "dark");
+  const [appearanceTheme, setAppearanceTheme] = useState(baseTheme(settings?.aster?.theme));
   const [appearanceAccent, setAppearanceAccent] = useState(settings?.aster?.accent ?? DEFAULT_ACCENT);
   const visibleAccent = useAutomaticAccent();
   const [appearanceBusy, setAppearanceBusy] = useState(false);
@@ -353,7 +354,7 @@ function SetupScreen({ step, paused }: { step: number; paused: boolean }) {
   }, []);
   useEffect(() => {
     if (id === "appearance") {
-      const theme = settings?.aster?.theme ?? "dark";
+      const theme = baseTheme(settings?.aster?.theme);
       setAppearanceTheme(theme);
       setAppearanceAccent(settings?.aster?.accent ?? DEFAULT_ACCENT);
       const back = dir.current.back;

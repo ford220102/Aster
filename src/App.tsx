@@ -1,4 +1,5 @@
 import { SuspendedSurface } from "./surface";
+import { baseTheme, shellThemeClass } from "./consoleTheme";
 import { AsterLoader } from "./components/AsterLoader";
 import { SteamLicense, useSteamLicense } from "./components/SteamLicense";
 import { AsterListening } from "./components/AsterListening";
@@ -1603,7 +1604,7 @@ export function App() {
     {/* After setup's last A neither starts until the Home has composed itself (homeIntro.ts); then they fade in. */}
     <GameTheme blocked={welcomeVisible || youtubeInFront} callHold={discordMusicHold} />
     <InterfaceMusic blocked={cinemaPlayerOpen || welcomeVisible || youtubeInFront || !!launching || updateShown} idle={idle} callHold={discordMusicHold} />
-    <div key={lang} ref={mainSurface} inert={welcomeVisible} data-gaming-mode={gamingActive || undefined} className={`app aster-${prefs?.theme ?? "dark"} view-${view} ${prefs?.dimUninstalled === false ? "uninstalled-undimmed" : ""} ${prefs?.gameCoverShape === "square" ? "game-covers-square" : ""} ${detailsId ? "has-page" : ""} ${idle ? "is-idle" : ""} ${ambient ? "is-ambient" : ""} ${setup ? "has-setup" : ""}`}>
+    <div key={lang} ref={mainSurface} inert={welcomeVisible} data-gaming-mode={gamingActive || undefined} className={`app ${shellThemeClass(prefs?.theme)} view-${view} ${prefs?.dimUninstalled === false ? "uninstalled-undimmed" : ""} ${prefs?.gameCoverShape === "square" ? "game-covers-square" : ""} ${detailsId ? "has-page" : ""} ${idle ? "is-idle" : ""} ${ambient ? "is-ambient" : ""} ${setup ? "has-setup" : ""}`}>
       <Boundary><ShellGuideContext.Provider value={shellGuide}><SectionRibbonProvider>
       <SuspendedSurface.Provider value={pageSuspended}>
       <div className="aster-scene" data-dashboard-preview={sceneFrame !== null || undefined} inert={pageSuspended}
@@ -1721,7 +1722,7 @@ export function App() {
       {!startupError && <div className="home-intro-veil" aria-hidden="true" />}
     </div>}
     <HomeIntro />
-    <WakeIntro theme={introTheme} blocked={welcomeVisible || setup || updateShown || !!launching || youtubeInFront || cinemaPlayerOpen} />
+    <WakeIntro theme={baseTheme(introTheme)} blocked={welcomeVisible || setup || updateShown || !!launching || youtubeInFront || cinemaPlayerOpen} />
     <ModeTransition />
     </MotionConfig>
   );

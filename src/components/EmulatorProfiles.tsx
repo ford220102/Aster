@@ -219,7 +219,7 @@ export function EmulatorProfiles({ onClose, onContinue = onClose, onboarding = f
   const biosScreen = screen === "edit" && (step === 1 || flatEdit) || screen === "profile";
   const detectPreset = screen === "edit" && (step === 0 || flatEdit) && !selectedExecutable ? selectedPreset?.id : undefined;
   useEffect(() => {
-    if (!isTauri || !detectPreset || detectPreset === "custom") return;
+    if (!isTauri || !detectPreset || detectPreset === "custom" || detectPreset === "sharpemu") return;
     let active = true;
     void discoverEmulators(emulationScope).then((result) => {
       if (!active) return;
@@ -366,6 +366,7 @@ export function EmulatorProfiles({ onClose, onContinue = onClose, onboarding = f
     if (!draft.name.trim() || encoded.encode(draft.name).length > 160 || !emuPath(draft.executable, "exe") || (draft.kind === "files" && !draft.extensions.length)) {
       setIssue(t("Enter a profile name, emulator executable and ROM formats.")); return false;
     }
+    if (draft.preset === "sharpemu" && !/[\\/]SharpEmu\.exe$/i.test(draft.executable)) { setIssue(t("Choose emulator executable")); return false; }
     if (draft.preset === "retroarch" && !retroArchCorePath(draft.arguments)) { setIssue(t("Choose a RetroArch core.")); return false; }
     if (draft.arguments.length > 24 || draft.arguments.some((arg) => encoded.encode(arg).length > 1024 || /\p{Cc}/u.test(arg))) {
       setIssue(t("Shorten the launch arguments.")); return false;
@@ -516,7 +517,7 @@ export function EmulatorProfiles({ onClose, onContinue = onClose, onboarding = f
   const description = selectedPreset?.system ? t(selectedPreset.system) : "";
   const versions = maintenance && [maintenance.installedVersion, maintenance.latestVersion !== maintenance.installedVersion ? maintenance.latestVersion : null]
     .filter(Boolean).join(" → ");
-  const maintenanceRows: PanelRow[] = isTauri && selectedPreset && selectedPreset.id !== "custom" ? [
+  const maintenanceRows: PanelRow[] = isTauri && selectedPreset && selectedPreset.id !== "custom" && selectedPreset.id !== "sharpemu" ? [
     { id: "check-update", label: t("Check for emulator updates"),
       detail: maintenance?.method === "melondsds" ? `melonDS DS · ${versions}` : versions || undefined,
       value: maintenance?.method === "melondsds" && maintenance.status === "updated" ? t("Up to date")
@@ -641,7 +642,7 @@ export function EmulatorProfiles({ onClose, onContinue = onClose, onboarding = f
           run: () => void installPreset() }] : []),
         { id: "executable", label: t(executableSelected ? "Emulator executable" : "Choose emulator executable"),
           detail: draft.executable || undefined, run: () => setBrowse("executable") },
-        ...(isTauri && selectedPreset && selectedPreset.id !== "custom"
+        ...(isTauri && selectedPreset && selectedPreset.id !== "custom" && selectedPreset.id !== "sharpemu"
           ? [{ id: "rescan", label: t("Detect installed emulators"), run: () => void rescanExecutable() }] : []),
         ...candidates.map((emulator) => ({ id: emulator.executable, label: t("Use this executable"), detail: emulator.executable, run: () => {
           setCandidates([]); setSuggestions(emulator.romFolders);
@@ -652,7 +653,8 @@ export function EmulatorProfiles({ onClose, onContinue = onClose, onboarding = f
           run: () => void installPreset() }] : []),
         ...(!executableSelected && selectedPreset?.download ? [{ id: "download", label: t("Official download"), run: () => official(selectedPreset.download!) }] : []),
         ...(draft.preset === "retroarch" ? [{ id: "core", label: t("RetroArch core"), detail: retroArchCorePath(draft.arguments), run: () => setBrowse("core") }] : []),
-        ...(draft.preset === "custom" || advanced ? fields : onboarding ? [] : [{ id: "advanced", label: t("Advanced options"), run: () => setAdvanced(true) }]),
+        ...(flatEdit && draft.preset === "sharpemu" ? [{ id: "save", label: t("Save profile"), disabled: !canContinue, run: () => void save() }] : []),
+        ...(draft.preset === "sharpemu" ? [] : draft.preset === "custom" || advanced ? fields : onboarding ? [] : [{ id: "advanced", label: t("Advanced options"), run: () => setAdvanced(true) }]),
       ];
       if (flatEdit && !advanced) {
         const biosRows: PanelRow[] = [
@@ -704,11 +706,14 @@ export function EmulatorProfiles({ onClose, onContinue = onClose, onboarding = f
     const icon = (name: string) => <AsterIcon name={name} />;
     rows = [
       // Andrea, 10 Dec (E81): no «Import ROMs» and no «Choose a ROM folder» on an emulator: the library reads the ROM folders by itself.
+      // Experimental external profiles are not in the automatic console catalog.
+      ...(profile.preset === "sharpemu" ? [{ id: "import", label: t("Choose a ROM folder"), detail: profile.folder,
+        disabled: !isTauri, run: () => setBrowse("roms") }] : []),
 
-      ...(onGraphics ? [{ id: "graphics", label: t("Emulation graphics and audio"),
+      ...(onGraphics && profile.preset !== "sharpemu" ? [{ id: "graphics", label: t("Emulation graphics and audio"),
         leading: icon("graphicsCard"), run: () => onGraphics(profile.id) }] : []),
       // Andrea, 10 Dec (E70): opened from the emulator's dialog, which already has «Open emulator».
-      ...(isTauri && typeof entry !== "object" ? [{ id: "open-emulator", label: t("Open emulator"), leading: icon("play"), run: setupEmulator }] : []),
+      ...(isTauri && typeof entry !== "object" && profile.preset !== "sharpemu" ? [{ id: "open-emulator", label: t("Open emulator"), leading: icon("play"), run: setupEmulator }] : []),
       ...maintenanceRows.map((row) => ({ ...row, detail: undefined, leading: icon(row.id === "check-update" ? "libraryRefresh" : "download") })),
       // Andrea, 10 Dec (E82): no «Edit profile» and no «Remove profile» on any emulator.
 

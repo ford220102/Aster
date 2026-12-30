@@ -314,6 +314,12 @@ static void drop_frames(Device *device, Chain *chain) {
 
 // ---- What the program calls.
 
+// A successful request was accepted by the presentation engine; it is not proof
+// that the monitor has shown the image yet. SUBOPTIMAL still permits presentation.
+static int present_accepted(VkResult result) {
+    return result == VK_SUCCESS || result == VK_SUBOPTIMAL_KHR;
+}
+
 static VkResult VKAPI hook_present(VkQueue queue, const VkPresentInfoKHR *how) {
     Device *device = device_of(queue);
     if (!device) return VK_ERROR_DEVICE_LOST;
@@ -323,18 +329,36 @@ static VkResult VKAPI hook_present(VkQueue queue, const VkPresentInfoKHR *how) {
     // A second window (Cemu's GamePad, the other screen of a 3DS) is not drawn on, nor counted: frames would be twice as many.
     if (chain->surface != game) return device->present(queue, how);
     int64_t since = block_now();
-    block_frame(block, chain->size.width, chain->size.height);
-    block_state(block, STATE_FRAMES, chain->drawable ? REASON_NONE : REASON_FORMAT);
-    if (!device->can_draw || !chain->drawable || !TryAcquireSRWLockExclusive(&holding)) return device->present(queue, how);
-    int wanted = picture_take(block, LINE, &held);
-    VkSemaphore done = wanted ? draw(device, chain, queue, how) : 0;
-    ReleaseSRWLockExclusive(&holding);
-    if (wanted) block_cost(block, since, wanted, done != 0);
-    if (!done) return device->present(queue, how);
-    VkPresentInfoKHR after = *how;
-    after.waitSemaphoreCount = 1;
-    after.pWaitSemaphores = &done;
-    return device->present(queue, &after);
+    // Keep the existing foreground handoff at the start of the game's present.
+    // It is independent of whether the surface accepts the frame (e.g. resizing).
+    block_turn(block);
+    VkSemaphore done = 0;
+    if (device->can_draw && chain->drawable && TryAcquireSRWLockExclusive(&holding)) {
+        int wanted = picture_take(block, LINE, &held);
+        done = wanted ? draw(device, chain, queue, how) : 0;
+        ReleaseSRWLockExclusive(&holding);
+        if (wanted) block_cost(block, since, wanted, done != 0);
+    }
+    VkPresentInfoKHR after;
+    const VkPresentInfoKHR *forward = how;
+    if (done) {
+        after = *how;
+        after.waitSemaphoreCount = 1;
+        after.pWaitSemaphores = &done;
+        forward = &after;
+    }
+    // Retain this swapchain's telemetry values before calling the next layer/driver.
+    // Do not dereference the tracked chain again after that external call.
+    uint32_t width = chain->size.width, height = chain->size.height;
+    LONG reason = chain->drawable ? REASON_NONE : REASON_FORMAT;
+    VkResult answer = device->present(queue, forward);
+    // The failed request may still execute semaphore waits. Never change its
+    // forwarding or retry it, but do not count an OUT_OF_DATE or lost surface as FPS.
+    if (present_accepted(answer) && (!how->pResults || present_accepted(how->pResults[0]))) {
+        block_frame_count(block, width, height);
+        block_state(block, STATE_FRAMES, reason);
+    }
+    return answer;
 }
 
 static VkResult VKAPI hook_create_chain(VkDevice handle, const VkSwapchainCreateInfoKHR *how, const void *allocator, VkSwapchainKHR *made) {

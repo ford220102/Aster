@@ -485,6 +485,7 @@ const entries = [
   ["iiDB API key invalid","Chiave API iiDB non valida","Clé API iiDB invalide","Ungültiger iiDB-API-Schlüssel","Clave API de iiDB no válida","Недействительный ключ API iiDB"],
   ["iiDB request limit reached","Limite di richieste iiDB raggiunto","Limite de requêtes iiDB atteinte","iiDB-Anfragelimit erreicht","Límite de solicitudes de iiDB alcanzado","Достигнут лимит запросов iiDB"],
   ["Game status", "Stato del gioco", "Statut du jeu", "Spielstatus", "Estado del juego", "Статус игры"],
+  ["No status", "Nessuno stato", "Aucun statut", "Kein Status", "Sin estado", "Без статуса"],
   ["Backlog", "Da giocare", "À jouer", "Noch zu spielen", "Pendientes", "В очереди"],
   ["Completed","Completato","Terminé","Abgeschlossen","Completado","Завершено"],
   ["Wishlist", "Lista desideri", "Liste de souhaits", "Wunschliste", "Lista de deseos", "Список желаемого"],

@@ -98,22 +98,70 @@ fn key_of(path: &Path) -> Option<String> {
 }
 
 fn safe_relative(path: &Path) -> bool {
-    path.components().all(|part| matches!(part, std::path::Component::Normal(_))) && path.file_name().is_some()
+    path.components().all(|part| match part {
+        std::path::Component::Normal(name) => name.to_str().is_some_and(|name| {
+            let stem = name.split('.').next().unwrap_or_default().trim_end_matches(' ').to_ascii_uppercase();
+            !name.ends_with(['.', ' ']) && !name.contains([':', '<', '>', '|', '?', '*', '"', '\\', '/'])
+                && !name.chars().any(|c| c.is_control())
+                && !matches!(stem.as_str(), "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$"
+                    | "COM1" | "COM2" | "COM3" | "COM4" | "COM5" | "COM6" | "COM7" | "COM8" | "COM9"
+                    | "LPT1" | "LPT2" | "LPT3" | "LPT4" | "LPT5" | "LPT6" | "LPT7" | "LPT8" | "LPT9"
+                    | "COM¹" | "COM²" | "COM³" | "LPT¹" | "LPT²" | "LPT³")
+                && !name.eq_ignore_ascii_case(".done")
+        }),
+        _ => false,
+    }) && path.file_name().is_some()
+}
+
+// The caller supplies a staging directory. Never follow a pre-existing junction or
+// symlink inside it, and never replace an existing member (including Windows aliases).
+fn archive_dirs(output: &Path, relative: &Path) -> io::Result<()> {
+    let mut path = output.to_path_buf();
+    let check = |path: &Path| -> io::Result<()> {
+        let meta = fs::symlink_metadata(path)?;
+        if !meta.is_dir() || crate::replaced_media::reparse_point(&meta) {
+            return Err(io::Error::other("invalid archive directory"));
+        }
+        Ok(())
+    };
+    check(&path)?;
+    for component in relative.components() {
+        let std::path::Component::Normal(name) = component else { return Err(io::Error::other("invalid archive path")); };
+        path.push(name);
+        match fs::create_dir(&path) {
+            Ok(()) => {},
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {},
+            Err(error) => return Err(error),
+        }
+        check(&path)?;
+    }
+    Ok(())
+}
+
+fn archive_file(output: &Path, relative: &Path, size: u64, input: &mut dyn Read) -> io::Result<()> {
+    let bound = size.checked_add(1).ok_or_else(|| io::Error::other("invalid archive size"))?;
+    archive_dirs(output, relative.parent().ok_or_else(|| io::Error::other("bad entry"))?)?;
+    let mut file = fs::OpenOptions::new().create_new(true).write(true).open(output.join(relative))?;
+    if io::copy(&mut input.take(bound), &mut file)? != size {
+        return Err(io::Error::other("archive member size mismatch"));
+    }
+    Ok(())
 }
 
 fn unpack_zip(archive: &Path, output: &Path, budget: &mut u64) -> Result<(), String> {
     let mut zip = zip::ZipArchive::new(fs::File::open(archive).map_err(|error| error.to_string())?).map_err(|error| error.to_string())?;
+    if zip.len() > WALK_LIMIT || zip.has_duplicate_names() { return Err("invalid archive entries".into()); }
     for index in 0..zip.len() {
         let mut entry = zip.by_index(index).map_err(|error| error.to_string())?;
         let Some(relative) = entry.enclosed_name().filter(|path| safe_relative(path)) else { continue };
         if entry.is_symlink() { continue; }
-        let path = output.join(relative);
-        if entry.is_dir() { fs::create_dir_all(&path).map_err(|error| error.to_string())?; continue; }
+        if entry.is_dir() { archive_dirs(output, &relative).map_err(|error| error.to_string())?; continue; }
+        if !entry.is_file() || entry.encrypted() || entry.unix_mode().is_some_and(|mode| !matches!(mode & 0o170000, 0 | 0o100000)) {
+            return Err("invalid archive member".into());
+        }
         let size = entry.size();
         *budget = budget.checked_sub(size).ok_or("the archive is too large")?;
-        fs::create_dir_all(path.parent().ok_or("bad entry")?).map_err(|error| error.to_string())?;
-        let mut file = fs::File::create(&path).map_err(|error| error.to_string())?;
-        io::copy(&mut (&mut entry).take(size + 1), &mut file).map_err(|error| error.to_string())?;
+        archive_file(output, &relative, size, &mut entry).map_err(|error| error.to_string())?;
     }
     Ok(())
 }
@@ -122,16 +170,14 @@ pub(crate) fn unpack_7z(archive: &Path, output: &Path, budget: &mut u64) -> Resu
     let file = fs::File::open(archive).map_err(|error| error.to_string())?;
     let mut reader = sevenz_rust2::ArchiveReader::new_with_memory_limit(file, sevenz_rust2::Password::empty(), 1024 * 1024)
         .map_err(|error| error.to_string())?;
-    let total: u64 = reader.archive().files.iter().map(|entry| entry.size()).sum();
+    if reader.archive().files.len() > WALK_LIMIT { return Err("invalid archive entries".into()); }
+    let total = reader.archive().files.iter().try_fold(0u64, |sum, entry| sum.checked_add(entry.size())).ok_or("the archive is too large")?;
     *budget = budget.checked_sub(total).ok_or("the archive is too large")?;
-    reader.for_each_entries(|entry, input| {
+    reader.for_each_entries(|entry, mut input| {
         let relative = Path::new(entry.name()).to_path_buf();
-        if !safe_relative(&relative) || entry.is_anti_item() { return Ok(true); }
-        let path = output.join(&relative);
-        if entry.is_directory() { fs::create_dir_all(&path)?; return Ok(true); }
-        if let Some(parent) = path.parent() { fs::create_dir_all(parent)?; }
-        let mut file = fs::File::create(&path)?;
-        io::copy(input, &mut file)?;
+        if !safe_relative(&relative) || entry.is_anti_item() || entry.windows_attributes() & 0x400 != 0 { return Ok(true); }
+        if entry.is_directory() { archive_dirs(output, &relative)?; return Ok(true); }
+        archive_file(output, &relative, entry.size(), &mut input)?;
         Ok(true)
     }).map_err(|error| error.to_string())
 }
@@ -1177,5 +1223,80 @@ mod tests {
         sources(&inbox, &cache);
         assert_eq!(fs::read_dir(&cache).unwrap().count(), 0);
         fs::remove_dir_all(root).unwrap();
+    }
+}
+#[cfg(test)]
+mod archive_security_tests {
+    use super::*;
+    use std::{io::Write, path::PathBuf};
+    struct Fixture(PathBuf);
+    impl Fixture {
+        fn new() -> Self {
+            let root = std::env::temp_dir().join(format!("aster-archive-test-{}-{}", std::process::id(), std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
+            fs::create_dir(&root).unwrap();
+            fs::create_dir(root.join("out")).unwrap();
+            Self(root)
+        }
+        fn zip(&self, entries: &[(&str, &[u8])]) -> PathBuf {
+            let path = self.0.join("fixture.zip");
+            let mut writer = zip::ZipWriter::new(fs::File::create(&path).unwrap());
+            for (name, data) in entries {
+                writer.start_file(*name, zip::write::SimpleFileOptions::default()).unwrap();
+                writer.write_all(data).unwrap();
+            }
+            writer.finish().unwrap();
+            path
+        }
+    }
+    impl Drop for Fixture { fn drop(&mut self) { let _ = fs::remove_dir_all(&self.0); } }
+
+    #[test]
+    fn accepts_normal_nested_empty_and_budgeted_files() {
+        let f = Fixture::new();
+        let zip = f.zip(&[("BIOS/firmware.bin", b"good"), ("BIOS/empty.bin", b"")]);
+        let mut budget = 4;
+        assert!(unpack_zip(&zip, &f.0.join("out"), &mut budget).is_ok());
+        assert_eq!(budget, 0);
+        assert_eq!(fs::read(f.0.join("out/BIOS/firmware.bin")).unwrap(), b"good");
+        assert_eq!(fs::read(f.0.join("out/BIOS/empty.bin")).unwrap(), b"");
+    }
+    #[test]
+    fn rejects_windows_aliases_and_reserved_completion_marker() {
+        for name in ["firmware.bin:extra", "foo.", "foo ", "AUX.txt", "NUL", "COM¹.bin", "LPT9.txt", "CONIN$", "folder/.done", ".DONE", "file?.bin", "foo/../outside.bin"] {
+            assert!(!safe_relative(Path::new(name)), "accepted {name}");
+        }
+        for name in ["bios.bin", "folder/firmware.bin", "日本/firmware.bin", "firmware version 2.bin"] {
+            assert!(safe_relative(Path::new(name)), "rejected {name}");
+        }
+    }
+    #[test]
+    fn existing_member_is_not_overwritten() {
+        let f = Fixture::new();
+        let zip = f.zip(&[("firmware.bin", b"new")]);
+        let out = f.0.join("out");
+        fs::write(out.join("firmware.bin"), b"original").unwrap();
+        assert!(unpack_zip(&zip, &out, &mut 100).is_err());
+        assert_eq!(fs::read(out.join("firmware.bin")).unwrap(), b"original");
+    }
+    #[test]
+    fn alternate_spelling_does_not_replace_first_member() {
+        let f = Fixture::new();
+        let zip = f.zip(&[("folder/firmware.bin", b"first"), ("folder//firmware.bin", b"second")]);
+        let out = f.0.join("out");
+        assert!(unpack_zip(&zip, &out, &mut 100).is_err());
+        assert_eq!(fs::read(out.join("folder/firmware.bin")).unwrap(), b"first");
+    }
+    #[cfg(unix)]
+    #[test]
+    fn existing_directory_link_does_not_write_outside_stage() {
+        let f = Fixture::new();
+        let zip = f.zip(&[("folder/firmware.bin", b"new")]);
+        let out = f.0.join("out");
+        let outside = f.0.join("outside");
+        fs::create_dir(&outside).unwrap();
+        fs::write(outside.join("firmware.bin"), b"original").unwrap();
+        std::os::unix::fs::symlink(&outside,out.join("folder")).unwrap();
+        assert!(unpack_zip(&zip, &out, &mut 100).is_err());
+        assert_eq!(fs::read(outside.join("firmware.bin")).unwrap(), b"original");
     }
 }

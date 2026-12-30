@@ -814,13 +814,21 @@ mod tests {
         let staged = dir.create("art/custom_fixture-cover-101-0.png");
         save_settings(&state, media(Some(&theme), None, None)).unwrap();
         save_art(&state, ID, "cover", Some(cover.to_string_lossy().into_owned()), false).unwrap();
-        let committed = fs::read(dir.0.join("user.json")).unwrap();
-        fs::create_dir(dir.0.join("user.json.tmp")).unwrap();
+        let profile = dir.0.join("user.json");
+        let committed = fs::read(&profile).unwrap();
+        // Force a real final-replacement failure, independent of temporary naming.
+        let protected = dir.0.join("committed-fixture.json");
+        fs::rename(&profile, &protected).unwrap();
+        fs::create_dir(&profile).unwrap();
         assert!(save_settings(&state, Settings::default()).is_err());
         assert!(save_art(&state, ID, "cover", Some(staged.to_string_lossy().into_owned()), true).is_err());
         assert!(theme.is_file() && cover.is_file());
         assert!(!staged.exists());
-        assert_eq!(fs::read(dir.0.join("user.json")).unwrap(), committed);
+        assert!(profile.is_dir());
+        assert_eq!(fs::read(&protected).unwrap(), committed);
+        fs::remove_dir(&profile).unwrap();
+        fs::rename(&protected, &profile).unwrap();
+        assert_eq!(fs::read(&profile).unwrap(), committed);
         let user = state.user.lock().unwrap();
         assert_eq!(user.meta[ID].art.cover, [cover.to_string_lossy().into_owned()]);
         assert!(settings_media(&user.settings, state.dir()).contains(&theme));

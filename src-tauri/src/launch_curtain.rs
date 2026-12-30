@@ -2093,9 +2093,25 @@ impl Target {
         matched.then_some(created)
     }
 
+    // RecompLauncher starts the actual game in another process, sometimes via an
+    // already-running launcher. Only a fresh, explicitly recorded game executable
+    // inside this exact install folder may use the compact-window exception.
+    fn windowed_recomp_renderer(&self, executable: &str, birth: u64) -> bool {
+        self.game_id.starts_with("recomp:") && birth >= self.configuration_since
+            && self.dir.as_deref().is_some_and(|dir| {
+                let exe = normalize_path(executable);
+                exe.strip_prefix(dir).is_some_and(|relative| {
+                    !relative.is_empty()
+                        && relative.split('\\').all(|part| !matches!(part, "" | "." | ".."))
+                        && self.exes.iter().any(|name| name == file_name(&exe))
+                })
+            })
+    }
+
     // Steam starts the publisher's launcher, so the renderer is not our child.
     // The initial 1280x720 client is below the normal size threshold on a 4K monitor.
     fn windowed_store_renderer(&self, executable: &str, birth: u64) -> bool {
+        if self.windowed_recomp_renderer(executable, birth) { return true; }
         let expected = match self.game_id.as_str() {
             "steam:1174180" => "rdr2.exe",
             "steam:812140" => "acodyssey.exe",
@@ -5722,8 +5738,13 @@ pub fn watch(app: AppHandle, game: Game, pid: Option<u32>, limit: Duration, hold
                     borderless_first_asked = Some((surface.hwnd, now));
                 }
             }
-            // A local game that keeps its window after being asked is shown as it is, a few seconds later.
-            let refused_borderless = (target.local_exe.is_some() || seen.is_some_and(|seen| seen >= OWN_SIZE)) && surface.identified && !surface.fullscreen
+            // A local game (or a verified RecompLauncher renderer) that keeps its window
+            // after being asked is shown as it is, a few seconds later.
+            let refused_borderless = (target.local_exe.is_some()
+                || seen.is_some_and(|seen| seen >= OWN_SIZE)
+                || (surface.owner == surface.game && !surface.fullscreen && surface.identified
+                    && exe_of(surface.game).is_some_and(|exe| target.windowed_recomp_renderer(&exe, surface.birth))))
+                && surface.identified && !surface.fullscreen
                 && borderless_first_asked.is_some_and(|(hwnd, at)| hwnd == surface.hwnd
                     && windowed_refusal(now.saturating_duration_since(at), stable_duration));
             if refused_borderless && borderless_reported != Some(surface.hwnd) {
@@ -6244,6 +6265,30 @@ mod tests {
             assert!(!target.windowed_store_renderer(&format!("G:/Games/RDR/{other}"), 43));
         }
         assert!(!target.windowed_store_renderer("G:/Games/RDR2/RDR2.exe", 43));
+    }
+
+    #[test]
+    fn recomp_windowed_renderer_must_match_fresh_executable_and_install_folder() {
+        let mut game = Game::new("recomp", "zelda64", "Recomp", Launch::Exe {
+            path: r"C:\Apps\RecompLauncher.exe".into(), args: vec!["--play".into(), "zelda64".into()], cwd: None,
+        });
+        game.install_dir = Some(r"G:\Games\Zelda".into());
+        game.exe_names = vec!["Zelda64Recompiled.exe".into()];
+        let target = Target::new(&game, None, 42);
+        let exe = "g:/Games/Zelda/bin/ZELDA64RECOMPILED.EXE";
+        assert!(target.windowed_store_renderer(exe, 43));
+        assert!(target.windowed_recomp_renderer(exe, 42));
+        assert!(!target.windowed_store_renderer(exe, 41));
+        for other in ["g:/Games/Zelda2/bin/Zelda64Recompiled.exe", "g:/Games/Zelda/../Zelda64Recompiled.exe",
+            "g:/Games/Zelda/crashpad.exe", "g:/Games/Zelda/RecompLauncher.exe", "g:/Apps/Zelda64Recompiled.exe"] {
+            assert!(!target.windowed_store_renderer(other, 43), "{other}");
+        }
+        // No guessed renderer for a shared release that does not name one.
+        game.exe_names.clear();
+        assert!(!Target::new(&game, None, 42).windowed_store_renderer(exe, 43));
+        game.exe_names = vec!["Zelda64Recompiled.exe".into()];
+        game.id = "steam:42".into();
+        assert!(!Target::new(&game, None, 42).windowed_store_renderer(exe, 43));
     }
 
     #[test]

@@ -1023,7 +1023,7 @@ function GameMenuPages({ game, onClose }: { game: Game; onClose: () => void }) {
               onOpen={() => setLanguageOpen(true)} onClose={() => setLanguageOpen(false)} onSelect={() => setPropertyFocus(item.id)} />;
             if (item.id === "property-progress") return <GameChoiceField key={current.id + item.id} id={item.id} label={t("Game status")}
               icon={<MenuIcon><path d="M9 11l3 3l8 -8M20 12v7a2 2 0 0 1 -2 2h-12a2 2 0 0 1 -2 -2v-12a2 2 0 0 1 2 -2h8" /></MenuIcon>}
-              value={progress} options={[{ id: "", label: t("None") }, ...gameProgressStates.map(([id, label]) => ({ id, label: t(label) }))]}
+              value={progress} options={[{ id: "", label: t("No status") }, ...gameProgressStates.map(([id, label]) => ({ id, label: t(label) }))]}
               selected={selectedField === item.id} open={progressOpen && ownSurface}
               onOpen={() => setProgressOpen(true)} onClose={() => setProgressOpen(false)} onSelect={() => setPropertyFocus(item.id)}
               onChoose={chooseProgress} />;

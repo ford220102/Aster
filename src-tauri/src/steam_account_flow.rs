@@ -6,7 +6,7 @@ use crate::model::{Achievement, Achievements};
 use crate::store::{Accounts, AppState, Cache, UserData};
 use serde_json::{json, Value};
 use steam_account_web::{fields, Call, Site};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use tauri::{AppHandle, Emitter, Manager, Url, WebviewUrl, WebviewWindowBuilder};
 
@@ -342,8 +342,8 @@ fn rows(bytes: &[u8], row_tag: u32) -> Result<Vec<Vec<u8>>, String> {
 
 /// Fills in the player's achievement counts. A batch Steam doesn't answer, or answers with nothing,
 /// leaves the counts the games already had: a timeout is not news that the progress is gone.
-async fn steam_achievements(app: &AppHandle, account: u64, owned: &mut [OwnedSteam]) -> Result<(), String> {
-    let ids: Vec<_> = owned.iter().filter(|game| game.minutes > 0 && game.family_copies == 0).map(|game| game.appid).collect();
+async fn steam_achievements(app: &AppHandle, account: u64, owned: &mut [OwnedSteam], confirmed: &mut HashSet<u32>) -> Result<(), String> {
+    let ids: Vec<_> = owned.iter().filter(|game| game.minutes > 0 && game.family_copies == 0 && !game.license_revoked).map(|game| game.appid).collect();
     let mut unanswered = 0;
     let mut groups: Vec<&[u32]> = ids.chunks(400).collect();
     // The owned list has no borrowed games, so the player's time in them is asked for in the first read.
@@ -368,7 +368,8 @@ async fn steam_achievements(app: &AppHandle, account: u64, owned: &mut [OwnedSte
         }
         let answered = replies.len();
         for (requested, reply) in batches.iter().zip(replies) {
-            if !apply_progress(owned, requested, reply) { unanswered += requested.len(); }
+            apply_progress(owned, requested, reply, confirmed);
+            unanswered += requested.iter().filter(|id| !confirmed.contains(id)).count();
         }
         unanswered += batches.iter().skip(answered).map(|batch| batch.len()).sum::<usize>();
     }
@@ -411,12 +412,15 @@ fn apply_played(owned: &mut [OwnedSteam], times: &HashMap<u32, (u64, i64)>) {
 }
 
 /// Applies one batch reply. False when the reply can't be trusted, and nothing was changed.
-fn apply_progress(owned: &mut [OwnedSteam], requested: &[u32], reply: Result<Vec<u8>, String>) -> bool {
+fn apply_progress(owned: &mut [OwnedSteam], requested: &[u32], reply: Result<Vec<u8>, String>, confirmed: &mut HashSet<u32>) -> bool {
     let Ok(progress) = reply.and_then(|bytes| decode_progress(&bytes)) else { return false };
     // Steam answers every app it was asked about, with a zero total when it has none.
     if progress.is_empty() && !requested.is_empty() { return false; }
-    for game in owned.iter_mut().filter(|game| requested.contains(&game.appid)) {
-        if let Some(found) = progress.get(&game.appid) { game.achievements = found.clone(); }
+    for game in owned.iter_mut().filter(|game| requested.contains(&game.appid) && game.family_copies == 0 && !game.license_revoked) {
+        if let Some(found) = progress.get(&game.appid) {
+            game.achievements = found.clone();
+            confirmed.insert(game.appid);
+        }
     }
     true
 }
@@ -458,10 +462,11 @@ pub(crate) fn carry_steam_achievements(owned: &mut [OwnedSteam], previous: &[Own
 
 /// Writes what the achievement read found into the cached owned list and the library.
 /// True when anything changed.
-fn apply_steam_achievements(owned: &mut [OwnedSteam], library: &mut [crate::model::Game], fresh: &[OwnedSteam]) -> bool {
+fn apply_steam_achievements(owned: &mut [OwnedSteam], library: &mut [crate::model::Game], fresh: &[OwnedSteam], confirmed: &HashSet<u32>) -> bool {
     let times = fresh.iter().filter(|game| game.family_copies > 0 && game.minutes > 0)
         .map(|game| (game.appid, (game.minutes, game.last_played))).collect();
-    let fresh: HashMap<u32, &Option<Achievements>> = fresh.iter().filter(|game| game.family_copies == 0)
+    // Unanswered counts in the snapshot are only old cache data, not a fresh result.
+    let fresh: HashMap<u32, &Option<Achievements>> = fresh.iter().filter(|game| game.family_copies == 0 && !game.license_revoked && confirmed.contains(&game.appid))
         .map(|game| (game.appid, &game.achievements)).collect();
     let mut changed = false;
     for game in owned.iter_mut().filter(|game| game.family_copies == 0 && !game.license_revoked) {
@@ -472,9 +477,9 @@ fn apply_steam_achievements(owned: &mut [OwnedSteam], library: &mut [crate::mode
     }
     changed |= apply_borrowed_time(owned, library, times);
     for game in library.iter_mut().filter(|game| game.source == "steam" && game.steam_family_copies == 0 && !game.steam_license_revoked) {
-        let Some(Some(found)) = game.source_id.parse::<u32>().ok().and_then(|id| fresh.get(&id)) else { continue };
-        if game.achievements.as_ref() != Some(found) {
-            game.achievements = Some(found.clone());
+        let Some(found) = game.source_id.parse::<u32>().ok().and_then(|id| fresh.get(&id)) else { continue };
+        if game.achievements != **found {
+            game.achievements = (*found).clone();
             changed = true;
         }
     }
@@ -538,7 +543,8 @@ async fn refresh_counts(app: &AppHandle, account: u64) {
         if identity(&user.accounts) != (true, Some(account)) { return; }
         (user.accounts.steam_revision, cache.owned_steam.clone())
     };
-    if let Err(error) = steam_achievements(app, account, &mut list).await {
+    let mut confirmed = HashSet::new();
+    if let Err(error) = steam_achievements(app, account, &mut list, &mut confirmed).await {
         crate::log::warn(&format!("steam achievements: {error}"));
     }
     let changed = {
@@ -547,7 +553,7 @@ async fn refresh_counts(app: &AppHandle, account: u64) {
         let user = state.user.lock().unwrap();
         if link(&user.accounts) != ((true, Some(account)), revision) { return; }
         let cache = &mut *cache;
-        let changed = apply_steam_achievements(&mut cache.owned_steam, &mut cache.library, &list);
+        let changed = apply_steam_achievements(&mut cache.owned_steam, &mut cache.library, &list, &confirmed);
         if changed { state.save_cache(cache); }
         changed
     };
@@ -1146,17 +1152,22 @@ mod tests {
         carry_steam_achievements(&mut owned, &previous);
         assert_eq!((owned[0].achievements.clone(), owned[1].achievements.clone()), (counts(2, 4), counts(1, 9)));
 
+        let mut confirmed = HashSet::new();
         // No answer, a reply that doesn't decode, and an empty reply change nothing.
-        assert!(!apply_progress(&mut owned, &[42, 43], Err(STEAM_NO_ANSWER.into())));
-        assert!(!apply_progress(&mut owned, &[42, 43], Ok(vec![10, 6, 8])));
-        assert!(!apply_progress(&mut owned, &[42, 43], Ok(Vec::new())));
+        assert!(!apply_progress(&mut owned, &[42, 43], Err(STEAM_NO_ANSWER.into()), &mut confirmed));
+        assert!(!apply_progress(&mut owned, &[42, 43], Ok(vec![10, 6, 8]), &mut confirmed));
+        assert!(!apply_progress(&mut owned, &[42, 43], Ok(Vec::new()), &mut confirmed));
         assert_eq!(owned[0].achievements, counts(2, 4));
+        assert!(confirmed.is_empty());
 
         // A real answer wins, a zero total included; an app missing from it keeps its count.
-        assert!(apply_progress(&mut owned, &[42, 43], Ok(vec![10, 6, 8, 42, 16, 3, 24, 4])));
+        assert!(apply_progress(&mut owned, &[42, 43], Ok(vec![10, 6, 8, 42, 16, 3, 24, 4]), &mut confirmed));
         assert_eq!((owned[0].achievements.clone(), owned[1].achievements.clone()), (counts(3, 4), counts(1, 9)));
-        assert!(apply_progress(&mut owned, &[42], Ok(vec![10, 6, 8, 42, 16, 0, 24, 0])));
+        assert_eq!(confirmed, HashSet::from([42]));
+        confirmed.clear();
+        assert!(apply_progress(&mut owned, &[42], Ok(vec![10, 6, 8, 42, 16, 0, 24, 0]), &mut confirmed));
         assert_eq!(owned[0].achievements, None);
+        assert_eq!(confirmed, HashSet::from([42]));
     }
 
     #[test]
@@ -1193,9 +1204,9 @@ mod tests {
         game.steam_family_copies = 1;
         let mut library = vec![game];
         let mut owned = vec![loan(43)];
-        assert!(apply_steam_achievements(&mut owned, &mut library, &fresh));
+        assert!(apply_steam_achievements(&mut owned, &mut library, &fresh, &HashSet::new()));
         assert_eq!((owned[0].minutes, library[0].playtime_minutes, library[0].last_played), (30, 30, Some(1_700_000_000)));
-        assert!(!apply_steam_achievements(&mut owned, &mut library, &fresh));
+        assert!(!apply_steam_achievements(&mut owned, &mut library, &fresh, &HashSet::new()));
 
         // The next catalog lists the loan without a time again.
         let mut next = vec![loan(43)];
@@ -1220,13 +1231,35 @@ mod tests {
         let mut fresh = owned.clone();
         fresh[0].achievements = counts(4, 8);
         fresh[1].achievements = counts(8, 8);
-        assert!(apply_steam_achievements(&mut owned, &mut library, &fresh));
+        assert!(apply_steam_achievements(&mut owned, &mut library, &fresh, &HashSet::from([42, 44])));
         assert_eq!((owned[0].achievements.clone(), owned[1].achievements.clone()), (counts(4, 8), None));
         assert_eq!(library[0].achievements, counts(4, 8));
         assert_eq!(library[1].achievements, None);
         assert_eq!(library[2].achievements, counts(1, 2));
         // The same answer again is not a change, so the interface isn't told to reload.
-        assert!(!apply_steam_achievements(&mut owned, &mut library, &fresh));
+        assert!(!apply_steam_achievements(&mut owned, &mut library, &fresh, &HashSet::from([42, 44])));
+    }
+
+    #[test]
+    fn unanswered_snapshot_cannot_undo_newer_counts_and_explicit_zero_clears_both_views() {
+        use crate::model::{Game, Launch};
+        let game = |id: &str, value| {
+            let mut game = Game::new("steam", id, id, Launch::Uri { uri: format!("steam://rungameid/{id}") });
+            game.achievements = value;
+            game
+        };
+        let mut owned = vec![OwnedSteam { appid: 42, achievements: counts(5, 10), ..Default::default() },
+            OwnedSteam { appid: 43, achievements: counts(7, 10), ..Default::default() }];
+        let mut library = vec![game("42", counts(5, 10)), game("43", counts(7, 10))];
+        let mut snapshot = owned.clone();
+        snapshot[0].achievements = counts(2, 10); // stale while the request was in flight
+        snapshot[1].achievements = None; // authoritative zero total for 43 only
+        assert!(apply_steam_achievements(&mut owned, &mut library, &snapshot, &HashSet::from([43])));
+        assert_eq!(owned[0].achievements, counts(5, 10));
+        assert_eq!(library[0].achievements, counts(5, 10));
+        assert_eq!(owned[1].achievements, None);
+        assert_eq!(library[1].achievements, None);
+        assert!(!apply_steam_achievements(&mut owned, &mut library, &snapshot, &HashSet::new()));
     }
 
     #[test]

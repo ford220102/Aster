@@ -555,6 +555,7 @@ mod tests {
                 "assignments": {"f:\\old\\b.iso": "xbox"},
             },
             "gameMedia": {"custom:emu-2": {"theme": 1}},
+            "gameProgress": {"custom:emu-2": "paused", "steam:10": "completed"},
             "collections": [{"games": ["custom:emu-1", "custom:emu-2", "steam:10"]}],
         }));
         let moves = Moves {
@@ -568,7 +569,19 @@ mod tests {
             assert_eq!(aster["emulation"]["reviewArtwork"], json!({"f:\\new\\a.iso": {"cover": "new"}}));
             assert_eq!(aster["emulation"]["assignments"], json!({"f:\\new\\b.iso": "xbox"}));
             assert_eq!(aster["gameMedia"], json!({"custom:emu-1": {"theme": 1}}));
+            assert_eq!(aster["gameProgress"], json!({"custom:emu-1": "paused", "steam:10": "completed"}));
             assert_eq!(aster["collections"][0]["games"], json!(["custom:emu-1", "steam:10"]));
+        }
+    }
+
+    #[test]
+    fn joined_duplicate_does_not_replace_survivor_game_progress() {
+        let mut settings = Settings::default();
+        settings.aster = Some(json!({"gameProgress": {"custom:emu-1": "playing", "custom:emu-2": "backlog", "steam:10": "completed"}}));
+        let moves = Moves { paths: Vec::new(), ids: HashMap::from([("custom:emu-2".into(), "custom:emu-1".into())]) };
+        for _ in 0..2 {
+            apply(&mut settings, &moves);
+            assert_eq!(settings.aster.as_ref().unwrap()["gameProgress"], json!({"custom:emu-1": "playing", "steam:10": "completed"}));
         }
     }
 

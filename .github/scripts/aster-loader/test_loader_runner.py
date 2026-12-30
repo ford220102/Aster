@@ -82,6 +82,43 @@ class LoaderRunnerTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     lr.checked_target([str(bad)], env, "win32")
 
+    def test_exact_qualification_branch_only(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            output = root / "src-tauri" / "target" / "debug"
+            output.mkdir(parents=True)
+            valid = output / "aster_lib-3f3517b36d75d18d.exe"
+            valid.touch()
+            env = dict(GITHUB_ACTIONS="true", RUNNER_OS="Windows",
+                       GITHUB_REPOSITORY="ford220102/Aster", GITHUB_WORKSPACE=td)
+            allowed = ("refs/heads/qa/dot-elevated-security-20261230",
+                       "refs/heads/qa/windows-qual-a63cbb5-20261230")
+            for ref in allowed:
+                with self.subTest(ref=ref):
+                    actual = lr.checked_target([str(valid)], {**env, "GITHUB_REF": ref}, "win32")
+                    self.assertTrue(actual.samefile(valid))
+            for ref in (None, "refs/heads/main", "refs/heads/qa/windows-qual",
+                        allowed[1] + "-extra", allowed[0] + "/extra",
+                        "refs/heads/qa/windows-qual-other-20261230",
+                        "refs/tags/qa/windows-qual-a63cbb5-20261230",
+                        "refs/pull/1/merge"):
+                with self.subTest(ref=ref), self.assertRaises(RuntimeError):
+                    lr.checked_target([str(valid)], {**env, "GITHUB_REF": ref}, "win32")
+            for ref in allowed:
+                selected = {**env, "GITHUB_REF": ref}
+                for name in ("GITHUB_ACTIONS", "RUNNER_OS", "GITHUB_REPOSITORY"):
+                    with self.subTest(ref=ref, name=name), self.assertRaises(RuntimeError):
+                        lr.checked_target([str(valid)], {**selected, name: "wrong"}, "win32")
+                with self.assertRaises(RuntimeError):
+                    lr.checked_target([str(valid)], selected, "linux")
+                outside = root / valid.name
+                outside.touch()
+                wrong_name = output / "untrusted.exe"
+                wrong_name.touch()
+                for path in (outside, wrong_name):
+                    with self.subTest(ref=ref, path=path), self.assertRaises(ValueError):
+                        lr.checked_target([str(path)], selected, "win32")
+
     def test_failed_guard_does_not_replace_original_failure(self):
         invoke = Mock(return_value=Mock(returncode=lr.ENTRYPOINT_NOT_FOUND))
         diagnose = Mock()
