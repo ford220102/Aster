@@ -608,7 +608,12 @@ mod tests {
 
     impl Fixture {
         fn new() -> Self {
-            let root = std::env::temp_dir().join(format!("aster-linked-folders-{}-{}", std::process::id(),
+            // The Windows runner can expose its TEMP directory through a
+            // RUNNER~1 alias while scanning returns the canonical long path.
+            // Use one physical path identity for the fixture, linked folder
+            // exclusions, and managed-install checks.
+            let temp = PathBuf::from(library::real_path(&std::env::temp_dir().to_string_lossy()));
+            let root = temp.join(format!("aster-linked-folders-{}-{}", std::process::id(),
                 std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
             fs::create_dir_all(&root).unwrap();
             Self(root)
