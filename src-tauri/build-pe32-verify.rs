@@ -110,7 +110,7 @@ mod tests {
         bytes[0x94..0x96].copy_from_slice(&0u16.to_le_bytes());
         check(&bytes, false, false);
         let bytes = fixture(false);
-        // PE signature at 0x80 + COFF(20) + optional(0xe0) + one section(40) ends at 0x198 (408).
+        // PE header at 0x80 + signature/COFF(24) + optional(0xe0) + one section(40) ends at 0x1A0 (416).
         check(&bytes[..407], false, false);
     }
 
