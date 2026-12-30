@@ -105,9 +105,15 @@ def main():
     verify_vendor(args.vendor)
     before = args.lock.read_bytes()
     mirror = audit_lock(before.decode("utf-8"))
-    # Exclusive creation: never overwrite build lock or any other existing file.
-    with args.output.open("x", encoding="utf-8", newline="") as output:
-        output.write(mirror)
+    # Prevent an audit-only mirror from being written over source inputs.
+    output = args.output.resolve(strict=False)
+    lock_path = args.lock.resolve(strict=True)
+    vendor_path = args.vendor.resolve(strict=True)
+    if output == lock_path or output.is_relative_to(vendor_path):
+        raise ValueError("audit mirror output cannot replace build lock or vendor files")
+    # Exclusive creation: never overwrite any existing file.
+    with args.output.open("x", encoding="utf-8", newline="") as stream:
+        stream.write(mirror)
     if args.lock.read_bytes() != before:
         raise RuntimeError("build lock changed unexpectedly")
     print("GLib upstream provenance verified. RUSTSEC-2024-0429 remains visible in audit-only lock; "
