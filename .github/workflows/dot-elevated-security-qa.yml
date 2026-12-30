@@ -77,10 +77,15 @@ jobs:
             if (!(Test-Path -LiteralPath (Join-Path 'src-tauri' $external))) { throw 'Verified Cemu resource missing' }
             $cfg.bundle.active = $false
             $cfg | ConvertTo-Json -Depth 100 | Set-Content -LiteralPath $path -Encoding utf8NoBOM
-            python -B -m unittest discover -s .github/scripts/aster-loader -p test_probe_imports.py -v
+            python -B -m unittest discover -s .github/scripts/aster-loader -p "test_*.py" -v
             if ($LASTEXITCODE -ne 0) { throw 'Loader diagnostic self-tests failed' }
             # Keep the actual test result. Capture compiler artifact paths from this same invocation.
-            $records = @(cargo test --locked --manifest-path src-tauri/Cargo.toml --message-format=json | ForEach-Object { Write-Host $_; $_ })
+            # Cargo's runner inherits the exact test PATH/cwd, unlike a post-failure probe.
+            # TOML literal strings preserve the absolute Windows script path.
+            $runner = (Resolve-Path '.github/scripts/aster-loader/loader_runner.py').Path.Replace('\', '/')
+            if ($runner.Contains("'")) { throw 'Unexpected runner path' }
+            $runnerConfig = "target.x86_64-pc-windows-msvc.runner=['python','-B','$runner']"
+            $records = @(cargo test --locked --config $runnerConfig --manifest-path src-tauri/Cargo.toml --message-format=json | ForEach-Object { Write-Host $_; $_ })
             $rustRC = $LASTEXITCODE
             if ($rustRC -ne 0) {
               try {
