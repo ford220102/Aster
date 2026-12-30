@@ -1,0 +1,55 @@
+name: Candidate QA (no release)
+on:
+  push:
+    branches:
+      - qa/release-readiness
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: aster-candidate-qa
+  cancel-in-progress: false
+jobs:
+  qualify:
+    if: github.repository == 'ford220102/Aster'
+    runs-on: windows-latest
+    timeout-minutes: 50
+    strategy:
+      fail-fast: false
+      max-parallel: 1
+      matrix:
+        include:
+          - candidate: upstream-main
+            ref: f863e7802bb8102e8f3b1ffec287c282fc81af00
+          - candidate: discord-75
+            ref: add339023f5af3584b70d9458f7b3cfb2c086866
+          - candidate: steam-74
+            ref: 49bff7b93a198b4262cdfa93874ccfacbfa70945
+          - candidate: multi-pad-78
+            ref: c73e6ae2972188d37fbc5f6869fd9b8330c1b971
+    name: ${{ matrix.candidate }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ matrix.ref }}
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Confirm candidate
+        shell: pwsh
+        run: |
+          if ((git rev-parse HEAD) -ne '${{ matrix.ref }}') { throw 'Unexpected commit' }
+          node --version
+          rustc --version
+          cargo --version
+      - name: Install locked frontend dependencies
+        run: npm ci
+      - name: Frontend build
+        run: npm run build
+      - name: Node regression tests
+        if: success() || failure()
+        run: node --test
+      - name: Rust test suite (Windows)
+        if: success() || failure()
+        run: cargo test --locked --manifest-path src-tauri/Cargo.toml
