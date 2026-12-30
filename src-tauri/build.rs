@@ -44,7 +44,7 @@ fn game_library_32() {
     let out = std::path::PathBuf::from(std::env::var("OUT_DIR").expect("OUT_DIR"));
     let (dll, exe) = (out.join("aster_in_game_32.dll"), out.join("aster_in_game_32.exe"));
     let compiler = std::env::var("ASTER_CC_32").unwrap_or_else(|_| "i686-w64-mingw32-clang".into());
-    let windows_target = std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows");
+    let windows_target = std::env::var("TARGET").unwrap_or_default().contains("-windows-");
     // A Windows release must never embed empty 32-bit game helpers as though
     // they were genuine executables. Non-release source QA retains the old
     // placeholder fallback so Windows x64 Rust unit tests remain possible.
