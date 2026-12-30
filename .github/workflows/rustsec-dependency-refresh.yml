@@ -1,0 +1,53 @@
+name: RustSec dependency refresh (candidate only)
+on:
+  push:
+    branches:
+      - qa/rustsec-dependency-refresh
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  resolve:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: f863e7802bb8102e8f3b1ffec287c282fc81af00
+          persist-credentials: false
+      - name: Resolve compatible security updates
+        shell: bash
+        run: |
+          set -euxo pipefail
+          cargo update --manifest-path src-tauri/Cargo.toml -p serde_json@1.0.154 --precise 1.0.157
+          cargo update --manifest-path src-tauri/Cargo.toml -p zbus@5.19.0 --precise 5.19.2
+          if grep -A1 '^name = "zvariant"$' src-tauri/Cargo.lock | grep -q '^version = "5.15.1"$'; then
+            cargo update --manifest-path src-tauri/Cargo.toml -p zvariant@5.15.1 --precise 5.15.2
+          fi
+          git diff --check
+          git diff -- src-tauri/Cargo.lock > dependency-refresh.diff
+      - name: Inspect platform-specific dependency reachability
+        shell: bash
+        run: |
+          set -e
+          for target in x86_64-pc-windows-msvc x86_64-unknown-linux-gnu; do
+            echo "=== $target ===" | tee -a dependency-graph.txt
+            for dep in ringbuf@0.4.8 rsa@0.9.10 zbus@4.4.0 zvariant@4.2.0; do
+              cargo tree --locked --manifest-path src-tauri/Cargo.toml --target "$target" -i "$dep" 2>&1 | tee -a dependency-graph.txt
+            done
+          done
+      - name: Install RustSec scanner
+        run: cargo install cargo-audit --locked
+      - name: Re-audit candidate (remaining findings fail the job)
+        run: cargo audit --file src-tauri/Cargo.lock --json > rustsec-candidate.json
+      - name: Save resolver output for review (never publish an installer)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: dependency-refresh-candidate
+          if-no-files-found: warn
+          path: |
+            src-tauri/Cargo.lock
+            dependency-refresh.diff
+            dependency-graph.txt
+            rustsec-candidate.json
