@@ -1,16 +1,16 @@
-name: Dot security source QA (no release)
+name: ASTER Windows source qualification (no release)
 on:
   push:
     branches:
-      - qa/dot-elevated-security-20261230
+      - qa/windows-qual-a63cbb5-20261230
 permissions:
   contents: read
 concurrency:
-  group: aster-dot-elevated-security-20261230
+  group: aster-windows-qual-a63cbb5-20261230
   cancel-in-progress: false
 jobs:
   windows-source:
-    if: github.repository == 'ford220102/Aster' && github.ref == 'refs/heads/qa/dot-elevated-security-20261230'
+    if: github.repository == 'ford220102/Aster' && github.ref == 'refs/heads/qa/windows-qual-a63cbb5-20261230'
     runs-on: windows-latest
     timeout-minutes: 45
     steps:
