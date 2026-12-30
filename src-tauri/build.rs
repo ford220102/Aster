@@ -44,15 +44,14 @@ fn game_library_32() {
     let out = std::path::PathBuf::from(std::env::var("OUT_DIR").expect("OUT_DIR"));
     let (dll, exe) = (out.join("aster_in_game_32.dll"), out.join("aster_in_game_32.exe"));
     let compiler = std::env::var("ASTER_CC_32").unwrap_or_else(|_| "i686-w64-mingw32-clang".into());
-    let windows_target = std::env::var("TARGET").unwrap_or_default().contains("-windows-");
-    // A Windows release must never embed empty 32-bit game helpers as though
-    // they were genuine executables. Non-release source QA retains the old
-    // placeholder fallback so Windows x64 Rust unit tests remain possible.
-    // Fail closed on Windows release builds, or under the explicit QA gate.
-    // A non-release test can still run without the cross-compiler, but release
-    // artifacts must include real, non-empty 32-bit game helpers.
-    let required = (windows_target && std::env::var("PROFILE").as_deref() == Ok("release"))
-        || std::env::var("ASTER_REQUIRE_32BIT").as_deref() == Ok("1");
+    // Windows release artifacts must contain real PE32 helpers; ordinary
+    // source tests may use empty placeholders only when the compiler is absent.
+    // QA may force this release gate with ASTER_REQUIRE_32BIT=1.
+    let target = std::env::var("TARGET").unwrap_or_default();
+    let profile = std::env::var("PROFILE").unwrap_or_default();
+    let required = pe32verify::require_x86_helpers(
+        &target, &profile, std::env::var("ASTER_REQUIRE_32BIT").as_deref() == Ok("1")
+    );
     let build = |to: &std::path::Path, what: &[&str]| -> bool {
         let status = std::process::Command::new(&compiler)
             .args(["-std=c11", "-O2", "-DUNICODE", "-D_UNICODE", "-static", "-s", "-Wl,--kill-at", "-Wl,--no-insert-timestamp"])
