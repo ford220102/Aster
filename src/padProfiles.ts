@@ -34,6 +34,7 @@ export type NativePadState = {
   activitySequence: number;
   activityAtUnixMs: number | null;
   available: boolean;
+  steamManagesPad?: boolean;
   activeId: number | null;
   pads: NativePad[];
 };

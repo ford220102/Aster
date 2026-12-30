@@ -401,6 +401,8 @@ export function applyNativePadState(next: NativePadState, activity = false) {
   }
   if (previous?.sequence === next.sequence) return;
   nativeState = next;
+  if (steamPadIds(previous) !== steamPadIds(next)) steamEcho.reset();
+  steamEcho.setEnabled(steamPadIds(next) !== "");
   const pad = next.available ? next.pads.find((item) => item.id === next.activeId) : undefined;
   if (!pad) {
     if (previous?.activeId != null) {
@@ -533,7 +535,12 @@ export function setNativeNavigation(samples: readonly NativeNavigationSample[]) 
 
 /** What Steam's Desktop layout repeats of a Steam Controller press. Nothing without one. */
 const steamEcho = createPadEcho();
-const isSteamController = (id: number) => !!nativeState?.available
+function steamPadIds(state?: NativePadState) {
+  return state?.available && state.steamManagesPad === true
+    ? state.pads.filter(pad => !pad.virtual && pad.model === "steam-controller").map(pad => pad.id).sort((a, b) => a - b).join(",")
+    : "";
+}
+const isSteamController = (id: number) => !!nativeState?.available && nativeState.steamManagesPad === true
   && nativeState.pads.some(pad => pad.id === id && !pad.virtual && pad.model === "steam-controller");
 function sampleSteamController(samples: readonly NativeNavigationSample[]) {
   let held = 0;
@@ -545,7 +552,8 @@ function sampleSteamController(samples: readonly NativeNavigationSample[]) {
     held |= moved.reduce((bits, on, index) => bits | Number(on) << (20 + index), buttons & 0xfffff);
     pulls.push(left, right);
   }
-  steamEcho.sample(held, performance.now(), pulls);
+  if (pulls.length === 0) steamEcho.reset();
+  else steamEcho.sample(held, performance.now(), pulls);
 }
 
 const VERTICAL_DIRECTIONS = new Set<Action>(["up", "down"]);

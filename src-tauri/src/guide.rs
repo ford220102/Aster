@@ -1969,7 +1969,9 @@ mod native {
                         .and_then(|elapsed| u64::try_from(elapsed.as_millis()).ok());
                     (id, unix_ms)
                 });
-                if (inventory.is_some() || !gameplay) && pad_state.update(inventory, activity) {
+                let manager_changed = pad_state.set_steam_manager(super::steam_manages_pad());
+                let inventory_changed = (inventory.is_some() || !gameplay) && pad_state.update(inventory, activity);
+                if manager_changed || inventory_changed {
                     *super::PAD_STATE.lock().unwrap() = pad_state.clone();
                     for target in ["main", "external-keyboard", "app-hints"] {
                         let _ = app.emit_to(target, "aster-pad-state", &pad_state);

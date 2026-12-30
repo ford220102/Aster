@@ -8,6 +8,7 @@ pub struct PadState {
     activity_sequence: u64,
     activity_at_unix_ms: Option<u64>,
     available: bool,
+    steam_manages_pad: bool,
     pub(super) active_id: Option<u32>,
     pads: Vec<PadIdentity>,
 }
@@ -26,6 +27,14 @@ pub(super) struct PadIdentity {
 }
 
 impl PadState {
+    /// Also publish manager transitions when no controller inventory or activity changed.
+    pub(super) fn set_steam_manager(&mut self, manages: bool) -> bool {
+        if self.steam_manages_pad == manages { return false; }
+        self.steam_manages_pad = manages;
+        self.sequence += 1;
+        true
+    }
+
     pub(super) fn update(
         &mut self,
         inventory: Option<Vec<PadIdentity>>,
@@ -285,6 +294,18 @@ fn set_axis(current: &mut u64, previous: u64, bit: usize, level: i32, press: i32
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn manager_transition_changes_sequence_without_pad_activity() {
+        let mut state = PadState::default();
+        assert!(!state.set_steam_manager(false));
+        assert!(state.set_steam_manager(true));
+        assert_eq!(state.sequence, 1);
+        assert_eq!(state.activity_sequence, 0);
+        assert!(!state.set_steam_manager(true));
+        assert!(state.set_steam_manager(false));
+        assert_eq!(state.sequence, 2);
+    }
 
     #[test]
     fn identities_use_device_evidence_and_preserve_mapping_fallback() {
