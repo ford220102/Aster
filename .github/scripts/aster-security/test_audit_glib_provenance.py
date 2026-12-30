@@ -52,5 +52,21 @@ class ProvenanceTests(unittest.TestCase):
                 verify_vendor(copy)
 
 
+    def test_audit_mirror_refuses_build_lock_and_vendor_paths(self):
+        import subprocess
+        import sys
+        script = ROOT / ".github/scripts/aster-security/audit_glib_provenance.py"
+        with tempfile.TemporaryDirectory() as td:
+            for forbidden in (LOCK, VENDOR / "ASTER-BACKPORT.patch"):
+                before = forbidden.read_bytes()
+                run = subprocess.run(
+                    [sys.executable, "-B", str(script), "--vendor", str(VENDOR),
+                     "--lock", str(LOCK), "--output", str(forbidden)],
+                    capture_output=True, text=True, check=False,
+                )
+                self.assertNotEqual(run.returncode, 0)
+                self.assertIn("cannot replace build lock or vendor files", run.stderr)
+                self.assertEqual(forbidden.read_bytes(), before)
+
 if __name__ == "__main__":
     unittest.main()
