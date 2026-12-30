@@ -56,7 +56,7 @@ static PHYSICAL_DUALSENSE: AtomicBool = AtomicBool::new(false);
 /// The connected DualSense is on Bluetooth: some games read it only on the cable.
 #[cfg(windows)]
 static DUALSENSE_WIRELESS: AtomicBool = AtomicBool::new(false);
-static XBOX_BRIDGE_PAD: AtomicBool = AtomicBool::new(false);
+static XBOX_BRIDGE_PAD: AtomicU8 = AtomicU8::new(0);
 
 /// Andrea, 14 Dec: the DualSense light bar follows Aster's accent colour, in Aster only. `0x01RRGGBB`; 0 = none yet.
 static PAD_LIGHT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
@@ -206,6 +206,11 @@ pub(crate) fn sdl_pad_connected() -> bool {
 
 #[cfg(windows)]
 pub(crate) fn xbox_bridge_pad_connected() -> bool {
+    xbox_bridge_pad_count() != 0
+}
+
+#[cfg(windows)]
+pub(crate) fn xbox_bridge_pad_count() -> u8 {
     XBOX_BRIDGE_PAD.load(AtomicOrdering::Acquire)
 }
 
@@ -1333,8 +1338,7 @@ mod native {
             let mut gameplay = false;
             let mut last_renderer: Option<crate::audio_devices::GameProcess> = None;
             let mut left_game_for: Option<(isize, Instant)> = None;
-            let mut xbox_rumble = (crate::dualsense_xbox::Rumble::default(), Instant::now());
-            let mut xbox_recipient: Option<u32> = None;
+            let mut xbox_rumbles = HashMap::<u32, (crate::dualsense_xbox::Rumble, Instant)>::new();
             let mut pad_signature = 0u64;
         let mut pad_used = 0u64;
             let mut last_active_guid: Option<[u8; 16]> = None;
@@ -1410,7 +1414,7 @@ mod native {
                             super::PHYSICAL_DUALSENSE.store(connected.iter().any(|(_, pad)| pad.identity.physical_dualsense()), Ordering::Release);
                             super::DUALSENSE_WIRELESS.store(connected.iter().any(|(_, pad)| pad.identity.physical_dualsense()
                                 && pad_connection.map_or(0, |read| read(pad.handle)) == 2), Ordering::Release);
-                    super::XBOX_BRIDGE_PAD.store(connected.iter().any(|(_, pad)| pad.identity.becomes_xbox()), Ordering::Release);
+                    super::XBOX_BRIDGE_PAD.store(connected.iter().filter(|(_, pad)| pad.identity.becomes_xbox()).count().min(4) as u8, Ordering::Release);
                             connected.sort_by_key(|(id, _)| **id);
                             if let Ok(mut inventory) = super::CONNECTED_PADS.lock() {
                                 *inventory = connected.into_iter().map(|(_, pad)| super::ConnectedPad {
@@ -1646,16 +1650,25 @@ mod native {
                         pad.identity.touchpad_view(), |button| pressed(pad.handle, button));
                     pad.mute.update(home, all, &positions);
                 }
-                if xbox_requested || xbox_recipient.is_some() {
-                    // Any real pad that is not an Xbox one already: the one in use first, then a DualSense.
-                    let source = pads.iter().filter(|(_, pad)| pad.identity.becomes_xbox()
-                        && pad_connected.is_none_or(|connected| connected(pad.handle)))
-                        .min_by_key(|(id, pad)| (pad_state.active_id != Some(**id), !pad.identity.physical_dualsense(), **id))
-                        .filter(|_| xbox_requested);
-                    // Stop the actual recipient on a pad switch or session end. Never clear
-                    // another player's motors, and never replay old trigger values on a new pad.
-                    if let Some(id) = xbox_recipient.filter(|&id| source.is_none_or(|(&next, _)| next != id)) {
-                        if let Some(pad) = pads.get(&id) {
+                if xbox_requested || !xbox_rumbles.is_empty() {
+                    let mut sources: Vec<_> = pads.iter().filter(|(_, pad)| xbox_requested && pad.identity.becomes_xbox()
+                        && pad_connected.is_none_or(|connected| connected(pad.handle))).collect();
+                    // Preserve the previous first-player preference when assigning new slots. Existing
+                    // assignments are stable in the bridge, regardless of which controller was used last.
+                    sources.sort_unstable_by_key(|(id, pad)| (pad_state.active_id != Some(**id), !pad.identity.physical_dualsense(), **id));
+                    let recipient = foreground_renderer.filter(|_| !crate::notice_overlay::choosing_in_game(foreground)
+                        && pad_mouse.get(window_pid(foreground)) != Some(true));
+                    let wanted = crate::dualsense_xbox::update(now, recipient, sources.into_iter().map(|(&id, pad)| {
+                        let handle = pad.handle;
+                        let mute = pad.mute;
+                        (id, move || crate::dualsense_xbox::XboxInput::from_sdl(
+                            |button| pressed(handle, button) && !mute.hides_from_game(button),
+                            |index| if mute.hides_axis_from_game(index) { 0 } else { axis(handle, index) }))
+                    }).collect());
+                    // Stop only controllers whose feedback stopped or whose assignment disappeared.
+                    xbox_rumbles.retain(|id, _| {
+                        if wanted.iter().any(|(source, rumble)| source == id && *rumble != [0; 4]) { return true; }
+                        if let Some(pad) = pads.get(id) {
                             if let Some(rumble) = pad_rumble {
                                 if rumble(pad.handle, 0, 0, 0) { crate::pad_haptics::invalidate_wave_mode(); }
                             }
@@ -1664,39 +1677,23 @@ mod native {
                                 effect(pad.handle, state.as_ptr().cast(), state.len() as c_int);
                             }
                         }
-                        xbox_recipient = None;
-                        xbox_rumble.0 = [0; 4];
-                    }
-                    // While the shortcut has made the pad a mouse and keyboard over the game, the virtual Xbox pad
-                    // rests as it does under a choice on screen, and the game gets it back when it is turned off.
-                    let recipient = foreground_renderer.filter(|_| !crate::notice_overlay::choosing_in_game(foreground)
-                        && pad_mouse.get(window_pid(foreground)) != Some(true));
-                    let wanted = crate::dualsense_xbox::update(now, recipient, source.map(|(&id, pad)| {
-                        let handle = pad.handle;
-                        // Andrea, 23 Dec: Home + R2 / L2 is the volume, not the game's trigger. What is pressed
-                        // after Home never reaches the game, until it is let go; the sticks and whatever was
-                        // already held keep flowing.
-                        let mute = pad.mute;
-                        (id, move || crate::dualsense_xbox::XboxInput::from_sdl(
-                            |button| pressed(handle, button) && !mute.hides_from_game(button),
-                            |index| if mute.hides_axis_from_game(index) { 0 } else { axis(handle, index) }))
-                    }));
-                    // The game's vibration, played on the real pad: the two motors, and the trigger motors
-                    // of an Xbox pad as the DualSense's own trigger vibration. A lasting one is renewed.
-                    let renew = wanted != [0; 4] && now.duration_since(xbox_rumble.1) >= Duration::from_secs(2);
-                    if let Some((&id, pad)) = source.filter(|_| wanted != xbox_rumble.0 || renew) {
+                        false
+                    });
+                    for (id, wanted) in wanted.into_iter().filter(|(_, rumble)| *rumble != [0; 4]) {
+                        let Some(pad) = pads.get(&id) else { continue; };
+                        let previous = xbox_rumbles.get(&id).map_or([0; 4], |(rumble, _)| *rumble);
+                        let renew = xbox_rumbles.get(&id).is_some_and(|(_, at)| now.duration_since(*at) >= Duration::from_secs(2));
+                        if wanted == previous && !renew { continue; }
                         let sony = pad.identity.physical_dualsense();
-                        // A pad without motors in its triggers plays their vibration on the small motor, at half strength.
                         let high = if sony { wanted[1] } else { wanted[1].max(wanted[2].max(wanted[3]) / 2) };
                         if let Some(rumble) = pad_rumble {
                             if rumble(pad.handle, wanted[0], high, 3000) && sony { crate::pad_haptics::invalidate_wave_mode(); }
                         }
-                        if let Some(effect) = pad_effect.filter(|_| sony && wanted[2..] != xbox_rumble.0[2..]) {
+                        if let Some(effect) = pad_effect.filter(|_| sony && wanted[2..] != previous[2..]) {
                             let state = crate::dualsense_xbox::trigger_effect(wanted[2], wanted[3]);
                             effect(pad.handle, state.as_ptr().cast(), state.len() as c_int);
                         }
-                        xbox_rumble = (wanted, now);
-                        xbox_recipient = (wanted != [0; 4]).then_some(id);
+                        xbox_rumbles.insert(id, (wanted, now));
                     }
                 }
                 // The pad that opened the confirmation owns it. A hot-plug or another
