@@ -69,9 +69,13 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'GLib backport provenance failed' }
           try {
             # Same bounded retry and fail-closed rule as the exact build lock.
-            # Reuse the advisory database fetched above instead of a second fetch.
+            # This audit lock has glib restored as a registry crate. A fresh
+            # Windows runner may not have its sparse-index record: --no-fetch
+            # incorrectly fails with "No such crate in crates.io index: glib".
+            # Refresh permitted registry metadata; keep --deny yanked and
+            # fail closed for network errors or incomplete checks.
             for ($attempt = 1; $attempt -le 2; $attempt++) {
-              $mirrorLines = @(cargo audit --file "$mirror" --no-fetch --deny yanked 2>&1 | ForEach-Object { Write-Host $_; "$_" })
+              $mirrorLines = @(cargo audit --file "$mirror" --deny yanked 2>&1 | ForEach-Object { Write-Host $_; "$_" })
               $mirrorRC = $LASTEXITCODE
               if ($mirrorRC -ne 0) { throw "GLib upstream provenance audit failed: $mirrorRC" }
               if (-not ($mirrorLines -match "couldn't check if the package is yanked")) { break }
