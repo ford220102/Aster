@@ -36,20 +36,35 @@ fn game_library_32() {
     println!("cargo:rerun-if-changed=in-game/enter_32.c");
     println!("cargo:rerun-if-changed=in-game/direct3d8.c");
     println!("cargo:rerun-if-env-changed=ASTER_CC_32");
+    println!("cargo:rerun-if-env-changed=ASTER_REQUIRE_32BIT");
     let out = std::path::PathBuf::from(std::env::var("OUT_DIR").expect("OUT_DIR"));
     let (dll, exe) = (out.join("aster_in_game_32.dll"), out.join("aster_in_game_32.exe"));
     let compiler = std::env::var("ASTER_CC_32").unwrap_or_else(|_| "i686-w64-mingw32-clang".into());
-    let build = |to: &std::path::Path, what: &[&str]| {
-        let done = std::process::Command::new(&compiler)
+    let windows_target = std::env::var("TARGET").unwrap_or_default().contains("windows");
+    // A Windows release must never embed empty 32-bit game helpers as though
+    // they were genuine executables. Non-release source QA retains the old
+    // placeholder fallback so Windows x64 Rust unit tests remain possible.
+    let required = (windows_target && std::env::var("PROFILE").as_deref() == Ok("release"))
+        || std::env::var("ASTER_REQUIRE_32BIT").as_deref() == Ok("1");
+    let build = |to: &std::path::Path, what: &[&str]| -> bool {
+        let status = std::process::Command::new(&compiler)
             .args(["-std=c11", "-O2", "-DUNICODE", "-D_UNICODE", "-static", "-s", "-Wl,--kill-at", "-Wl,--no-insert-timestamp"])
             .args(what).arg("-o").arg(to).args(["-luser32", "-lkernel32"]).status();
-        // One that is there and fails is a mistake in the source; one that is not there is only another PC.
-        assert!(done.as_ref().is_err() || done.as_ref().is_ok_and(|done| done.success()), "{} failed to build", to.display());
-        done.is_ok()
+        match status {
+            Ok(status) if status.success() => {}
+            Ok(status) => panic!("{} failed to build with exit status {}", to.display(), status),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound && !required => return false,
+            Err(error) => panic!("required 32-bit compiler {compiler} could not build {}: {error}", to.display()),
+        }
+        let size = std::fs::metadata(to)
+            .unwrap_or_else(|error| panic!("missing 32-bit build output {}: {error}", to.display()))
+            .len();
+        assert!(size > 0, "32-bit build output {} is empty", to.display());
+        true
     };
     if !build(&dll, &["-shared", "in-game/shared.c", "in-game/direct3d11.c", "in-game/direct3d9.c", "in-game/direct3d8.c", "in-game/screen.c"])
         || !build(&exe, &["-municode", "-mwindows", "in-game/enter_32.c"]) {
-        println!("cargo:warning={compiler} is not here: Aster is built without its library for 32-bit games");
+        println!("cargo:warning=32-bit compiler {compiler} unavailable: non-release source QA will contain EMPTY 32-bit helper placeholders; not qualified for MSI/EXE");
         for file in [&dll, &exe] { std::fs::write(file, []).expect("game library placeholder"); }
     }
 }
