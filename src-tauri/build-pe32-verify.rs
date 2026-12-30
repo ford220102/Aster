@@ -2,6 +2,13 @@
 //! Standalone std-only QA: rustc --edition=2021 --test src-tauri/build-pe32-verify.rs
 use std::path::Path;
 
+/// Choose the fail-closed 32-bit build policy using inputs provided by Cargo.
+///
+/// An explicit QA requirement forces validation independently of profile.
+pub fn require_x86_helpers(target: &str, profile: &str, qa_required: bool) -> bool {
+    qa_required || (target.contains("-windows-") && profile == "release")
+}
+
 /// A structurally valid PE32 x86 image is necessary (not sufficient) for release.
 /// Native execution, Authenticode and dependency checks remain separate gates.
 pub fn verify_x86_pe32(path: &Path, is_dll: bool) {
@@ -118,6 +125,27 @@ mod tests {
         let mut bytes = fixture(false);
         bytes[0x3c..0x40].copy_from_slice(&u32::MAX.to_le_bytes());
         check(&bytes, false, false);
+    }
+
+    #[test]
+    fn release_windows_requires_real_x86_helpers() {
+        for target in ["x86_64-pc-windows-msvc", "x86_64-pc-windows-gnu", "aarch64-pc-windows-msvc"] {
+            assert!(require_x86_helpers(target, "release", false));
+            assert!(!require_x86_helpers(target, "debug", false));
+        }
+    }
+
+    #[test]
+    fn non_windows_release_can_use_placeholder_fallback() {
+        for target in ["x86_64-unknown-linux-gnu", "aarch64-apple-darwin"] {
+            assert!(!require_x86_helpers(target, "release", false));
+        }
+    }
+
+    #[test]
+    fn explicit_qa_gate_requires_x86_helpers_on_any_profile() {
+        assert!(require_x86_helpers("x86_64-pc-windows-msvc", "debug", true));
+        assert!(require_x86_helpers("x86_64-unknown-linux-gnu", "debug", true));
     }
 
     #[test]
