@@ -20,6 +20,8 @@ export interface Achievements {
 }
 
 export interface Achievement {
+  /** Stable provider-scoped identity, not shown to users. */
+  providerId?: string | null;
   name: string;
   description: string;
   icon?: string | null;
@@ -285,7 +287,7 @@ export interface MusicFolder {
   icon?: string;
   onHome?: boolean;
 }
-export type WidgetId = "activity" | "weather" | "news" | "music" | "audio" | "apps" | "notifications" | "discord" | "steamFriends" | "lossless";
+export type WidgetId = "activity" | "weather" | "news" | "music" | "audio" | "apps" | "notifications" | "discord" | "steamFriends" | "lossless" | "opensense";
 export type GuideId = "navigation" | "control-center-widgets" | "control-center" | "window-dashboard" | "game-music" | "launch-window" | "artwork" | "settings" | "library" | "keyboard";
 export interface EmulationGraphicsPreferences {
   graphics: "original" | "sharp" | "max";
@@ -318,6 +320,8 @@ export interface EmulationPreferences extends EmulationGraphicsPreferences {
 }
 
 export interface AsterSettings {
+  gameProgress?: import("./gameProgress").GameProgressMap;
+  wishlist?: import("./wishlist").Wishlist;
   emulation?: EmulationPreferences;
   completedGuides?: GuideId[];
   showCoverStore?: boolean;
@@ -336,8 +340,13 @@ export interface AsterSettings {
   /** Games taken off Home's row, with when (ms). One comes back once it is played or installed again after that. */
   homeRemovedAt?: Record<string, number>;
   gameDualSenseAsXbox?: Record<string, boolean>;
-  /** The pad a game sees while the option above is on; absent means Xbox One. */
-  gameXboxPadType?: Record<string, "xbox360">;
+  /** 0–50% radial stick dead zones, captured at game launch, virtual Xbox pad only. */
+  virtualLeftDeadZone?: number;
+  virtualRightDeadZone?: number;
+  /** Default virtual pad type for PC games, not for native passthrough. Absent means Xbox One. */
+  defaultXboxPadType?: "xboxone" | "xbox360";
+  /** Explicit per-game choice; absent means use the global default. */
+  gameXboxPadType?: Record<string, "xboxone" | "xbox360">;
   gameHdr?: Record<string, boolean>;
   /** The Windows power mode used while a game runs; absent means the one Windows has. */
   gamePowerMode?: Record<string, string>;

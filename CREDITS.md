@@ -108,6 +108,7 @@ Downloaded from their official sources when a feature needs them, and checked ag
 Not distributed with Aster. Each keeps its own license.
 
 - [Nile](https://github.com/imLinguin/nile) by imLinguin and contributors (GPL-3.0). Aster reads the Amazon Games account files that earlier versions saved through Nile.
+- [OpenSense](https://github.com/archivesteak/opensense) by archivesteak (GPL-3.0), for the fans, lights and power of Acer Nitro and Predator laptops. Aster speaks to its Windows service; no OpenSense code is included.
 - [AMD ADLX](https://gpuopen.com/adlx/) by Advanced Micro Devices, for display settings on AMD graphics cards. The ADLX license is installed with Aster.
 - [Microsoft Edge WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/), which draws Aster's window. The installer gets it from Microsoft when it is missing.
 
@@ -132,4 +133,4 @@ Not distributed with Aster. Each keeps its own license.
 
 ## Trademarks
 
-Windows, Xbox, PlayStation, Steam, Epic Games, GOG, Ubisoft, Battle.net, Amazon, Spotify, Discord, Stremio and every game name and logo belong to their owners. Aster is not affiliated with or endorsed by any of them.
+Windows, Xbox, PlayStation, Steam, Epic Games, GOG, Ubisoft, Battle.net, Amazon, Spotify, Discord, Stremio, Acer, Nitro, Predator and every game name and logo belong to their owners. Aster is not affiliated with or endorsed by any of them.

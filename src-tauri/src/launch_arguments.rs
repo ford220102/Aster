@@ -62,7 +62,7 @@ pub(crate) async fn game_dualsense_live(app: AppHandle, id: String, on: bool) {
         // Not running: the choice is read at its next launch.
         if let Some((launched_at, renderer)) = crate::launcher::live_game(&id) {
             crate::xbox360_pad::choose(&app, &id);
-            crate::dualsense_xbox::start_live(&id, launched_at, renderer);
+            crate::dualsense_xbox::start_live(&app, &id, launched_at, renderer);
         }
     }).await;
     #[cfg(not(windows))]

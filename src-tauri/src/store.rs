@@ -434,8 +434,12 @@ impl AppState {
         }
         // Tokens saved by older versions are plain text: encrypt them right away.
         if secret::found_plain() {
-            state.save_user(&state.user.lock().unwrap());
-            crate::log::info("account tokens encrypted");
+            if state.save_user_checked(&state.user.lock().unwrap()).is_ok() {
+                crate::log::info("account tokens encrypted");
+            } else {
+                // Keep the existing profile unchanged so a failed DPAPI migration cannot erase it.
+                crate::log::warn("account token encryption migration could not be saved");
+            }
         }
         state
     }
@@ -486,16 +490,15 @@ impl AppState {
 
     pub fn save_user(&self, user: &UserData) {
         if self.unread { return; }
-        write_json(&self.dir.join(USER_FILE), user);
+        if self.save_user_checked(user).is_err() {
+            // Do not log serialized values or credentials. The last stored profile remains.
+            crate::log::warn("user profile could not be saved");
+        }
     }
 
     pub fn save_user_checked(&self, user: &UserData) -> Result<(), String> {
         if self.unread { return Err("Could not save changes".into()); }
-        let path = self.dir.join(USER_FILE);
-        let bytes = serde_json::to_vec(user).map_err(|error| error.to_string())?;
-        let tmp = path.with_extension("json.tmp");
-        write_through(&tmp, &bytes).and_then(|()| fs::rename(&tmp, path))
-            .map_err(|_| "Could not save changes".into())
+        save_user_value(&self.dir.join(USER_FILE), user)
     }
 
     /// Several saves close together become one: the file grows with the library (15 MB for a thousand games), and
@@ -585,13 +588,65 @@ pub mod secret {
     }
 
     pub fn serialize<S: Serializer>(value: &str, s: S) -> Result<S::Ok, S::Error> {
+        serialize_with(value, s, protect, cfg!(windows))
+    }
+
+    fn serialize_with<S: Serializer>(
+        value: &str,
+        s: S,
+        encrypt: impl FnOnce(&[u8]) -> Option<Vec<u8>>,
+        require_encryption: bool,
+    ) -> Result<S::Ok, S::Error> {
         if value.is_empty() {
             return s.serialize_str("");
         }
-        match protect(value.as_bytes()) {
+        match encrypt(value.as_bytes()) {
             Some(blob) => s.serialize_str(&format!("{PREFIX}{}", STANDARD.encode(blob))),
-            // Better on disk as it was than signed out.
+            // On Windows a DPAPI failure must abort serialization before any file is opened.
+            // Retain the previous profile; never silently downgrade a token to plaintext.
+            None if require_encryption => Err(serde::ser::Error::custom("credential encryption failed")),
+            // Non-Windows development retains the existing plain format.
             None => s.serialize_str(value),
+        }
+    }
+
+    #[cfg(test)]
+    mod encryption_policy_tests {
+        use super::*;
+        use serde::Serialize;
+
+        struct Fixture<'a> {
+            value: &'a str,
+            encrypt: fn(&[u8]) -> Option<Vec<u8>>,
+            require_encryption: bool,
+        }
+
+        impl Serialize for Fixture<'_> {
+            fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+                serialize_with(self.value, serializer, self.encrypt, self.require_encryption)
+            }
+        }
+
+        #[test]
+        fn windows_protection_failure_is_an_error_not_plaintext() {
+            let fixture = Fixture { value: "synthetic-fixture", encrypt: |_| None, require_encryption: true };
+            let error = serde_json::to_string(&fixture).unwrap_err().to_string();
+            assert!(error.contains("credential encryption failed"));
+            assert!(!error.contains(fixture.value));
+        }
+
+        #[test]
+        fn protected_data_has_only_the_sealed_blob() {
+            let fixture = Fixture { value: "synthetic-fixture", encrypt: |_| Some(vec![1, 2, 3]), require_encryption: true };
+            assert_eq!(serde_json::to_string(&fixture).unwrap(), r#""dpapi:AQID""#);
+        }
+
+        #[test]
+        fn empty_and_non_windows_development_keep_their_formats() {
+            let empty = Fixture { value: "", encrypt: |_| panic!("empty token must not invoke DPAPI"), require_encryption: true };
+            assert_eq!(serde_json::to_string(&empty).unwrap(), r#""""#);
+            let dev = Fixture { value: "development-fixture", encrypt: |_| None, require_encryption: false };
+            assert_eq!(serde_json::to_string(&dev).unwrap(), r#""development-fixture""#);
         }
     }
 
@@ -888,6 +943,43 @@ mod tests {
         let old: UserData = serde_json::from_str(r#"{"accounts":{"steamToken":"plain","xboxRefresh":"dpapi:!!"}}"#).unwrap();
         assert_eq!(old.accounts.steam_token, "plain");
         assert_eq!(old.accounts.xbox_refresh, "");
+    }
+}
+
+/// Serialize the entire profile before opening any output. An encryption error must
+/// leave the previous on-disk profile byte-for-byte unchanged.
+fn save_user_value<T: Serialize>(path: &Path, user: &T) -> Result<(), String> {
+    let bytes = serde_json::to_vec(user).map_err(|error| error.to_string())?;
+    let tmp = path.with_extension("json.tmp");
+    write_through(&tmp, &bytes).and_then(|()| fs::rename(&tmp, path))
+        .map_err(|_| "Could not save changes".into())
+}
+
+#[cfg(test)]
+mod credential_write_tests {
+    use super::*;
+    use serde::Serializer;
+
+    struct FailedProtection;
+    impl Serialize for FailedProtection {
+        fn serialize<S: Serializer>(&self, _: S) -> Result<S::Ok, S::Error> {
+            Err(serde::ser::Error::custom("credential encryption failed"))
+        }
+    }
+
+    #[test]
+    fn failed_encryption_preserves_previous_profile_and_creates_no_temp() {
+        let mut nonce = [0; 16];
+        getrandom::getrandom(&mut nonce).unwrap();
+        let dir = std::env::temp_dir().join(format!("aster-credential-qa-{:032x}", u128::from_le_bytes(nonce)));
+        fs::create_dir(&dir).unwrap();
+        let path = dir.join("user.json");
+        let previous = br#"{"accounts":{"steamToken":"dpapi:synthetic-sealed-fixture"}}"#;
+        fs::write(&path, previous).unwrap();
+        assert!(save_user_value(&path, &FailedProtection).is_err());
+        assert_eq!(fs::read(&path).unwrap(), previous);
+        assert!(!path.with_extension("json.tmp").exists());
+        fs::remove_dir_all(dir).unwrap();
     }
 }
 

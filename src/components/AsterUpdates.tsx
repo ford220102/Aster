@@ -75,9 +75,9 @@ export function AsterUpdates({ onClose }: { onClose: () => void }) {
         <p>{status}</p>
       </div> : <p role="status">{status}</p>}
       {(checking || installing) && <AsterProgress label={t("Aster updates")}
-        total={installing ? 100 : undefined} value={installing ? Math.round(share * 100) : undefined} />}
+        total={installing && !installingFiles ? 100 : undefined} value={installing && !installingFiles ? Math.round(share * 100) : undefined} />}
       {installing && <p className="batch-dialog-summary">{asking ? t("Waiting for your permission in the Windows prompt…")
-        : <>{installingFiles ? t("Installing") : t("Downloading…")} · {Math.round(share * 100)}%</>}</p>}
+        : installingFiles ? t("Installing") : <>{t("Downloading…")} · {Math.round(share * 100)}%</>}</p>}
       {blocked && <p className="batch-dialog-summary">{t("Close the game first, then update")}</p>}
     </div>
     {showNotes && <section className="aster-update-notes" aria-label={t("What’s new")}>

@@ -646,6 +646,75 @@ mod store_client_tests {
     }
 }
 
+// Only an exact, currently listed card may name an audio process. The volume token
+// issued by Core Audio additionally binds the process creation, output and session.
+#[cfg(any(windows, test))]
+fn dashboard_audio_request(token: Option<&str>, level: Option<u8>) -> Result<Option<(&str, u8)>, ()> {
+    match (token, level) {
+        (None, None) => Ok(None),
+        (Some(token), Some(level)) if level <= 100 && token.len() == 64 &&
+            token.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)) => Ok(Some((token, level))),
+        _ => Err(()),
+    }
+}
+
+#[cfg(any(windows, test))]
+fn dashboard_audio_identity(listed: bool, current: bool, pid: u32, created: u64, self_pid: u32) -> bool {
+    listed && current && pid != 0 && created != 0 && pid != self_pid
+}
+
+#[cfg(windows)]
+fn dashboard_audio_window_current(handle: isize, pid: u32, created: u64) -> bool {
+    dashboard_audio_identity(
+        find_listed(snapshot_windows(), handle, pid, created).is_some(),
+        same_window(handle, pid, created),
+        pid, created, std::process::id(),
+    )
+}
+
+#[tauri::command]
+pub async fn dashboard_audio_level(handle: isize, pid: u32, created: String, token: Option<String>, level: Option<u8>)
+    -> Result<Option<crate::audio_devices::GameLevel>, String> {
+    #[cfg(windows)]
+    return tauri::async_runtime::spawn_blocking(move || {
+        let changed = crate::audio_devices::SESSION_MOVED;
+        let created = created.parse::<u64>().map_err(|_| changed.to_owned())?;
+        let adjustment = dashboard_audio_request(token.as_deref(), level).map_err(|_| changed.to_owned())?;
+        if !dashboard_audio_window_current(handle, pid, created) { return Err(changed.to_owned()); }
+        let process = crate::audio_devices::GameProcess { pid, created };
+        // Do not guess browser children, select an unrelated sound session, or adjust an endpoint.
+        // Applications without one unambiguous exact-process session remain unavailable.
+        crate::audio_devices::game_level(&[process],
+            |candidate| candidate == process && dashboard_audio_window_current(handle, pid, created), adjustment)
+    }).await.map_err(|e| e.to_string())?;
+    #[cfg(not(windows))]
+    { let _ = (handle, pid, created, token, level); Ok(None) }
+}
+
+#[cfg(test)]
+mod dashboard_audio_tests {
+    use super::*;
+    #[test]
+    fn exact_listed_audio_identity_only() {
+        assert!(dashboard_audio_identity(true, true, 5, 42, 4));
+        for (listed, current, pid, created) in [(false,true,5,42), (true,false,5,42),
+            (true,true,0,42), (true,true,4,42), (true,true,5,0)] {
+            assert!(!dashboard_audio_identity(listed, current, pid, created, 4));
+        }
+    }
+
+    #[test]
+    fn dashboard_audio_read_or_complete_bound_write() {
+        let token = "a".repeat(64);
+        assert_eq!(dashboard_audio_request(None, None), Ok(None));
+        assert_eq!(dashboard_audio_request(Some(&token), Some(100)), Ok(Some((&*token, 100))));
+        assert!(dashboard_audio_request(Some(&token), None).is_err());
+        assert!(dashboard_audio_request(None, Some(50)).is_err());
+        assert!(dashboard_audio_request(Some("invalid"), Some(50)).is_err());
+        assert!(dashboard_audio_request(Some(&token), Some(101)).is_err());
+    }
+}
+
 #[tauri::command]
 pub async fn dashboard_action(app: tauri::AppHandle, handle: isize, pid: u32, created: String, action: String, hold: Option<bool>, only_if_minimized: Option<bool>) -> bool {
     let started = std::time::Instant::now();

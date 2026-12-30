@@ -1,16 +1,17 @@
 import { useIsPresent, useReducedMotion } from "motion/react";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { closeMusicStage, localMusicPosition, readMusicLevels, startMusicAnalysis, useMusic } from "../music";
+import { closeMusicStage, localMusicPosition, readMusicLevels, seekMusic, startMusicAnalysis, useMusic } from "../music";
 import { mediaTrackKey, useAlbumArtwork, usePlayback } from "../nowPlaying";
 import { useProviderVisualLevels } from "../musicVisualLevels";
 import { readClock, syncClock, type PlaybackClock } from "../lyricsCore";
+import { playbackTimeline, sameLocalTrack } from "../playbackTimeline";
 import { NowPlayingStage } from "./NowPlayingStage";
 
 export function MusicStageHost() {
   const [provider] = useState(() => useMusic.getState().stageProvider);
   const active = useIsPresent();
   const reduced = useReducedMotion();
-  const { title, artist, album, playing, control, localTrack, session, duration } = usePlayback(provider);
+  const { title, artist, album, playing, control, localTrack, session, duration, elapsed } = usePlayback(provider);
   const { cover } = useAlbumArtwork(localTrack, session, { provider: provider === "local" ? undefined : provider });
   const localPlaying = Boolean(localTrack && playing && active);
   const meter = session?.app === "Spotify Connect" ? "spotifyConnect"
@@ -42,6 +43,12 @@ export function MusicStageHost() {
       : remoteClock ? () => readClock(clock.current, performance.now()) : null,
   }), [lyricsTrack, localTrack, remoteClock]);
 
+  const timeline = playbackTimeline(trackKey, duration, localTrack ? elapsed : remotePosition, !!localTrack);
+  const seek = localTrack ? (seconds: number) => {
+    const current = useMusic.getState();
+    if (sameLocalTrack(localTrack.path, current.queue[current.index]?.path)) seekMusic(seconds);
+  } : undefined;
+
   return <NowPlayingStage
     active={active}
     title={title ?? ""}
@@ -55,5 +62,7 @@ export function MusicStageHost() {
     onClose={closeMusicStage}
     readLevels={localTrack ? readMusicLevels : readLevels}
     lyrics={lyrics}
+    timeline={timeline}
+    onSeek={seek}
   />;
 }

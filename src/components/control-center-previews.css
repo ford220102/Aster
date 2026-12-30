@@ -107,7 +107,7 @@
 }
 .cc-fullscreen .cc-app-icon img, .cc-news-photo-image { transition: opacity .18s ease; }
 
-.cc-widget:is(.cc-widget-news, .cc-widget-activity, .cc-widget-notifications, .cc-widget-audio, .cc-widget-lossless) {
+.cc-widget:is(.cc-widget-news, .cc-widget-activity, .cc-widget-notifications, .cc-widget-audio, .cc-widget-lossless, .cc-widget-opensense) {
   display: flex;
   flex-direction: column;
 }

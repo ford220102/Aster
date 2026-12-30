@@ -1,4 +1,4 @@
-//! One wired Xbox 360 controller for the game, on the USB/IP host controller of usbip-win2.
+//! Independently identified wired Xbox 360 controllers for the game, on the USB/IP host controller of usbip-win2.
 //!
 //! Aster is the USB/IP server: it listens on this PC alone, describes the pad and answers its transfers.
 //! The host controller is asked to connect through its own device interface, the request libusbip's
@@ -14,7 +14,7 @@ use std::net::{Shutdown, TcpListener, TcpStream};
 use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
 use std::ptr::{null, null_mut};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 use windows_sys::Win32::Foundation::{GENERIC_READ, GENERIC_WRITE, INVALID_HANDLE_VALUE};
 use windows_sys::Win32::Storage::FileSystem::{CreateFileW, FILE_SHARE_READ, FILE_SHARE_WRITE, OPEN_EXISTING};
@@ -22,7 +22,9 @@ use windows_sys::Win32::System::IO::DeviceIoControl;
 
 /// The name the host controller asks for. Aster's own: on the next start, a pad still attached under it
 /// was left by an Aster that did not end properly.
-const BUS_ID: &str = "360-1";
+// Keep the legacy first-pad ID, namespace the additional pads.
+const BUS_IDS: [&str; 4] = ["360-1", "aster-360-2", "aster-360-3", "aster-360-4"];
+static CLEANED: OnceLock<()> = OnceLock::new();
 const HOST: &str = "127.0.0.1";
 
 // usbip-win2 include/usbip/vhci.h: FILE_DEVICE_UNKNOWN, buffered, read and write access.
@@ -99,9 +101,29 @@ fn classic(app: &tauri::AppHandle, id: &str) -> bool {
     use tauri::Manager;
     let state = app.state::<crate::store::AppState>();
     let user = state.user.lock().unwrap_or_else(|error| error.into_inner());
-    user.settings.aster.as_ref()
-        .and_then(|prefs| prefs.get("gameXboxPadType")).and_then(|games| games.get(id))
-        .and_then(serde_json::Value::as_str) == Some("xbox360")
+    let prefs = user.settings.aster.as_ref();
+    let choice = prefs.and_then(|prefs| prefs.get("gameXboxPadType")).and_then(|games| games.get(id))
+        .and_then(serde_json::Value::as_str);
+    let fallback = prefs.and_then(|prefs| prefs.get("defaultXboxPadType")).and_then(serde_json::Value::as_str);
+    classic_preference(choice, fallback)
+}
+
+fn classic_preference(choice: Option<&str>, fallback: Option<&str>) -> bool {
+    match choice {
+        Some("xbox360") => true,
+        Some("xboxone") => false,
+        _ => fallback == Some("xbox360"),
+    }
+}
+
+#[test]
+fn game_pad_type_inherits_and_preserves_explicit_choices() {
+    for default in [None, Some("xboxone"), Some("xbox360"), Some("invalid")] {
+        assert!(classic_preference(Some("xbox360"), default));
+        assert!(!classic_preference(Some("xboxone"), default));
+        assert_eq!(classic_preference(None, default), default == Some("xbox360"));
+        assert_eq!(classic_preference(Some("invalid"), default), default == Some("xbox360"));
+    }
 }
 
 /// The player chose the 360 pad for this game, and it can be made.
@@ -122,23 +144,25 @@ fn report(buttons: u16, sticks: [i16; 4], triggers: [u8; 2]) -> [u8; 20] {
     bytes
 }
 
-fn string_descriptor(index: u8) -> Option<Vec<u8>> {
+fn string_descriptor(index: u8, slot: usize) -> Option<Vec<u8>> {
     if index == 0 { return Some(vec![4, 3, 0x09, 0x04]); }
-    let text: Vec<u8> = STRINGS.get(usize::from(index) - 1)?.encode_utf16().flat_map(u16::to_le_bytes).collect();
+    let serial = format!("{slot:07}");
+    let value = if index == 3 { serial.as_str() } else { STRINGS.get(usize::from(index) - 1)? };
+    let text: Vec<u8> = value.encode_utf16().flat_map(u16::to_le_bytes).collect();
     let mut bytes = vec![(text.len() + 2) as u8, 3];
     bytes.extend(text);
     Some(bytes)
 }
 
 /// The answer to a request on the control endpoint: the data to return, or None for a request the pad refuses.
-fn control(setup: [u8; 8], configuration: &mut u8) -> Option<Vec<u8>> {
+fn control(setup: [u8; 8], configuration: &mut u8, slot: usize) -> Option<Vec<u8>> {
     let (kind, request, value, length) = (setup[0], setup[1], u16::from_le_bytes([setup[2], setup[3]]),
         usize::from(u16::from_le_bytes([setup[6], setup[7]])));
     let mut data = match (kind, request) {
         (0x80, 0x06) => match (value >> 8, value as u8) {
             (1, _) => DEVICE.to_vec(),
             (2, _) => CONFIGURATION.to_vec(),
-            (3, index) => string_descriptor(index)?,
+            (3, index) => string_descriptor(index, slot)?,
             // No high-speed variant, no Microsoft OS descriptor: a full-speed pad refuses both.
             _ => return None,
         },
@@ -181,20 +205,21 @@ fn reply(stream: &mut TcpStream, command: u32, sequence: u32, status: i32, data:
 }
 
 /// OP_REQ_IMPORT for our bus id, answered with the pad as a Linux server would describe it.
-fn import(stream: &mut TcpStream) -> io::Result<()> {
+fn import(stream: &mut TcpStream, slot: usize) -> io::Result<()> {
+    let bus_id = BUS_IDS[slot];
     let mut request = [0u8; 40];
     stream.read_exact(&mut request)?;
     let bus = request[8..].split(|byte| *byte == 0).next().unwrap_or_default();
     let refused = || io::Error::new(io::ErrorKind::InvalidData, "not an import request for this pad");
-    if u16::from_be_bytes([request[2], request[3]]) != 0x8003 || bus != BUS_ID.as_bytes() { return Err(refused()); }
+    if u16::from_be_bytes([request[2], request[3]]) != 0x8003 || bus != bus_id.as_bytes() { return Err(refused()); }
     let mut answer = vec![0u8; 320];
     answer[..2].copy_from_slice(&request[..2]);
     answer[2..4].copy_from_slice(&0x0003u16.to_be_bytes());
-    let path = b"/sys/devices/platform/aster/usb1/1-1";
-    answer[8..8 + path.len()].copy_from_slice(path);
-    answer[264..264 + BUS_ID.len()].copy_from_slice(BUS_ID.as_bytes());
+    let path = format!("/sys/devices/platform/aster/usb1/1-{}", slot + 1);
+    answer[8..8 + path.len()].copy_from_slice(path.as_bytes());
+    answer[264..264 + bus_id.len()].copy_from_slice(bus_id.as_bytes());
     answer[296..300].copy_from_slice(&1u32.to_be_bytes());
-    answer[300..304].copy_from_slice(&2u32.to_be_bytes());
+    answer[300..304].copy_from_slice(&((slot as u32) + 2).to_be_bytes());
     // Full speed, like the wired pad.
     answer[304..308].copy_from_slice(&2u32.to_be_bytes());
     answer[308..310].copy_from_slice(&0x045eu16.to_be_bytes());
@@ -205,10 +230,10 @@ fn import(stream: &mut TcpStream) -> io::Result<()> {
     stream.write_all(&answer)
 }
 
-fn serve(mut stream: TcpStream, shared: &Shared) -> io::Result<()> {
+fn serve(mut stream: TcpStream, shared: &Shared, slot: usize) -> io::Result<()> {
     stream.set_nodelay(true)?;
     stream.set_read_timeout(Some(Duration::from_secs(10)))?;
-    import(&mut stream)?;
+    import(&mut stream, slot)?;
     stream.set_read_timeout(None)?;
     shared.lock().unwrap_or_else(|error| error.into_inner()).stream = Some(stream.try_clone()?);
     let mut configuration = 0;
@@ -228,7 +253,7 @@ fn serve(mut stream: TcpStream, shared: &Shared) -> io::Result<()> {
                 match (endpoint, incoming) {
                     (0, _) => {
                         let setup: [u8; 8] = header[40..48].try_into().unwrap_or_default();
-                        match control(setup, &mut configuration) {
+                        match control(setup, &mut configuration, slot) {
                             Some(answer) if incoming => reply(out, RET_SUBMIT, sequence, 0, &answer, answer.len())?,
                             Some(_) => reply(out, RET_SUBMIT, sequence, 0, &[], length)?,
                             None => reply(out, RET_SUBMIT, sequence, STALL, &[], 0)?,
@@ -295,19 +320,30 @@ fn detach(handle: &OwnedHandle, port: i32) -> io::Result<()> {
 fn field(bytes: &[u8]) -> &[u8] { bytes.split(|byte| *byte == 0).next().unwrap_or_default() }
 
 /// A pad of ours that an earlier Aster left attached (it ended without detaching) is taken away first.
-fn remove_leftovers(handle: &OwnedHandle) {
+fn remove_leftovers(handle: &OwnedHandle, ids: &[&str]) -> io::Result<()> {
     let mut buffer = vec![0u8; 4 + 32 * IMPORTED_SIZE];
     buffer[..4].copy_from_slice(&((4 + IMPORTED_SIZE) as u32).to_le_bytes());
     let length = buffer.len();
-    let Ok(written) = request(handle, GET_IMPORTED_DEVICES, &mut buffer, 4, length) else { return; };
+    let written = request(handle, GET_IMPORTED_DEVICES, &mut buffer, 4, length)?;
     for device in buffer[4..written.clamp(4, length)].chunks_exact(IMPORTED_SIZE) {
         let port = i32::from_le_bytes([device[0], device[1], device[2], device[3]]);
-        if port > 0 && field(&device[IMPORTED_BUS_ID..IMPORTED_BUS_ID + 32]) == BUS_ID.as_bytes()
+        if port > 0 && ids.iter().any(|id| field(&device[IMPORTED_BUS_ID..IMPORTED_BUS_ID + 32]) == id.as_bytes())
             && field(&device[IMPORTED_HOST..]) == HOST.as_bytes() {
-            let removed = detach(handle, port).is_ok();
-            crate::log::info(&format!("virtual Xbox 360 pad: one left attached by an earlier session, removed={removed}"));
+            detach(handle, port)?;
+            crate::log::info("virtual Xbox 360 pad: stale owned import detached");
         }
     }
+    Ok(())
+}
+
+// The bridge lock serializes all calls to this function. Do not remove the other
+// live virtual devices when opening/retrying a single slot.
+pub(crate) fn cleanup_once() -> io::Result<()> {
+    if CLEANED.get().is_none() {
+        remove_leftovers(&open_host_controller()?, &BUS_IDS)?;
+        let _ = CLEANED.set(());
+    }
+    Ok(())
 }
 
 pub(crate) struct Pad {
@@ -318,9 +354,11 @@ pub(crate) struct Pad {
 }
 
 impl Pad {
-    pub(crate) fn open() -> io::Result<Self> {
+    pub(crate) fn open(slot: usize) -> io::Result<Self> {
+        let bus_id = *BUS_IDS.get(slot).ok_or(io::ErrorKind::InvalidInput)?;
+        cleanup_once()?;
         let handle = open_host_controller()?;
-        remove_leftovers(&handle);
+        remove_leftovers(&handle, &[bus_id])?;
         let listener = TcpListener::bind((HOST, 0))?;
         let service = listener.local_addr()?.port().to_string();
         listener.set_nonblocking(true)?;
@@ -342,7 +380,7 @@ impl Pad {
             };
             drop(listener);
             let ended = stream.ok_or_else(|| io::Error::new(io::ErrorKind::TimedOut, "the host controller did not connect"))
-                .and_then(|stream| { stream.set_nonblocking(false)?; serve(stream, &server) });
+                .and_then(|stream| { stream.set_nonblocking(false)?; serve(stream, &server, slot) });
             let mut wire = server.lock().unwrap_or_else(|error| error.into_inner());
             if let (Err(error), false) = (&ended, wire.closed) {
                 crate::log::warn(&format!("virtual Xbox 360 pad: connection ended: {}", error.kind()));
@@ -352,7 +390,7 @@ impl Pad {
         })?;
         let mut plug = vec![0u8; PLUGIN_SIZE];
         plug[..4].copy_from_slice(&(PLUGIN_SIZE as u32).to_le_bytes());
-        plug[PLUGIN_BUS_ID..PLUGIN_BUS_ID + BUS_ID.len()].copy_from_slice(BUS_ID.as_bytes());
+        plug[PLUGIN_BUS_ID..PLUGIN_BUS_ID + bus_id.len()].copy_from_slice(bus_id.as_bytes());
         plug[PLUGIN_SERVICE..PLUGIN_SERVICE + service.len()].copy_from_slice(service.as_bytes());
         plug[PLUGIN_HOST..PLUGIN_HOST + HOST.len()].copy_from_slice(HOST.as_bytes());
         // Small, frequent transfers: the driver's low-latency receive mode.
@@ -414,6 +452,17 @@ mod tests {
     use super::*;
 
     #[test]
+    fn each_usbip_controller_has_a_unique_bus_id_and_serial() {
+        let mut ids = std::collections::HashSet::new();
+        let mut serials = std::collections::HashSet::new();
+        for (slot, &id) in BUS_IDS.iter().enumerate() {
+            assert!(id.len() < 32 && ids.insert(id));
+            assert!(serials.insert(string_descriptor(3, slot).unwrap()));
+        }
+        assert_eq!(BUS_IDS[0], "360-1");
+    }
+
+    #[test]
     fn descriptors_are_consistent_and_the_report_is_xusb() {
         assert_eq!(usize::from(u16::from_le_bytes([CONFIGURATION[2], CONFIGURATION[3]])), CONFIGURATION.len());
         let mut at = 0;
@@ -426,10 +475,10 @@ mod tests {
         assert_eq!(report(0x1001, [1, -2, 3, -4], [5, 6]),
             [0, 0x14, 0x01, 0x10, 5, 6, 1, 0, 0xfe, 0xff, 3, 0, 0xfc, 0xff, 0, 0, 0, 0, 0, 0]);
         let mut configuration = 0;
-        assert_eq!(control([0x80, 6, 0, 1, 0, 0, 8, 0], &mut configuration).unwrap(), DEVICE[..8]);
-        assert_eq!(control([0x80, 6, 0, 3, 0, 0, 255, 0], &mut configuration).unwrap(), [4, 3, 9, 4]);
-        assert!(control([0x80, 6, 0xee, 3, 0, 0, 18, 0], &mut configuration).is_none());
-        assert!(control([0, 9, 1, 0, 0, 0, 0, 0], &mut configuration).unwrap().is_empty());
+        assert_eq!(control([0x80, 6, 0, 1, 0, 0, 8, 0], &mut configuration, 0).unwrap(), DEVICE[..8]);
+        assert_eq!(control([0x80, 6, 0, 3, 0, 0, 255, 0], &mut configuration, 0).unwrap(), [4, 3, 9, 4]);
+        assert!(control([0x80, 6, 0xee, 3, 0, 0, 18, 0], &mut configuration, 0).is_none());
+        assert!(control([0, 9, 1, 0, 0, 0, 0, 0], &mut configuration, 0).unwrap().is_empty());
         assert_eq!(configuration, 1);
         assert_eq!(control_code(0x806), 0x0022_e018);
     }

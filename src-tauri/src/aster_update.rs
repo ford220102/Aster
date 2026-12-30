@@ -2,8 +2,8 @@
 //!
 //! The check reads `releases/latest` of the public repository. Installing downloads the release's setup
 //! (`*Setup*.exe`), checks its size and the SHA-256 GitHub publishes for it, and starts it elevated with
-//! `--update`: the setup installs over the current folder without a window and writes its progress to a
-//! file Aster reads, so the player sees one bar. Aster keeps running meanwhile (the setup moves aside the
+//! `--update`: the setup installs over the current folder without a window. The download has measured
+//! progress; the elevated installer is indeterminate until it exits. Aster keeps running meanwhile (the setup moves aside the
 //! files Aster holds open), and restarts afterwards with `restart`, in the mode it is in.
 
 use serde::{Deserialize, Serialize};
@@ -237,7 +237,7 @@ impl Drop for Staging {
     fn drop(&mut self) {
         use crate::emulators::rom_discovery::plain_path;
         if !self.0.ancestors().all(|path| plain_path(path) && path.is_dir()) { return; }
-        for name in ["Aster-Setup.exe", "Aster-Setup.part", "install-progress.txt"] {
+        for name in ["Aster-Setup.exe", "Aster-Setup.part"] {
             let path = self.0.join(name);
             if plain_path(&path) && path.is_file() { let _ = std::fs::remove_file(path); }
         }
@@ -324,14 +324,13 @@ pub async fn install(release: Release, current: String, events: tauri::ipc::Chan
     let setup = download(&release, &current, &staging.0, |share| report(share * DOWNLOAD_SHARE)).await?;
     let _ = events.send(UpdateEvent::Installing);
     crate::log::info(&format!("aster update: installing {}", release.version));
-    let progress = staging.0.join("install-progress.txt");
     let (size, digest) = (release.size, release.sha256.clone().ok_or(DAMAGED)?);
     let events_for_install = events.clone();
     let result = tauri::async_runtime::spawn_blocking(move || {
         let _lock = lock;
         let _staging = staging;
         let _verified = verified_setup(&setup, size, &digest)?;
-        native::run_setup(&setup, &progress, |percent| {
+        native::run_setup(&setup, |percent| {
             let _ = events_for_install.send(UpdateEvent::Progress { share: DOWNLOAD_SHARE + (1.0 - DOWNLOAD_SHARE) * percent });
         })
     }).await.map_err(|_| INSTALL_ERROR.to_owned())?;
@@ -422,19 +421,21 @@ mod native {
         unsafe { WaitForSingleObject(process.as_raw_handle(), limit.as_millis().min(u32::MAX as u128) as u32) };
     }
 
-    /// Runs `setup --update <progress file>` elevated and waits for it, passing its percentage on as 0..=1.
-    pub fn run_setup(setup: &Path, progress: &Path, report: impl Fn(f64)) -> Result<u32, String> {
-        use base64::Engine;
+    // Older published setup versions require a second base64 argument and catch file-write errors.
+    // AA== decodes to a NUL character, not a valid .NET/Windows filename. No disk path is supplied,
+    // while patched setup ignores the legacy argument entirely.
+    const LEGACY_NO_PROGRESS_ARG: &str = "AA==";
+
+    /// Runs setup elevated and waits for the real installer result. Progress is indeterminate.
+    pub fn run_setup(setup: &Path, report: impl Fn(f64)) -> Result<u32, String> {
         use std::os::windows::ffi::OsStrExt;
         use windows_sys::Win32::{
-            Foundation::{GetLastError, ERROR_CANCELLED, WAIT_TIMEOUT},
+            Foundation::{GetLastError, ERROR_CANCELLED, WAIT_OBJECT_0},
             System::Threading::{GetExitCodeProcess, WaitForSingleObject},
             UI::Shell::{ShellExecuteExW, SEE_MASK_NOASYNC, SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW},
         };
-        let _ = std::fs::remove_file(progress);
         let wide = |text: &std::ffi::OsStr| text.encode_wide().chain([0]).collect::<Vec<u16>>();
-        let place = base64::engine::general_purpose::STANDARD.encode(progress.to_string_lossy().as_bytes());
-        let (file, verb, arguments) = (wide(setup.as_os_str()), wide("runas".as_ref()), wide(format!("--update {place}").as_ref()));
+        let (file, verb, arguments) = (wide(setup.as_os_str()), wide("runas".as_ref()), wide(format!("--update {LEGACY_NO_PROGRESS_ARG}").as_ref()));
         let process = unsafe {
             let mut info: SHELLEXECUTEINFOW = std::mem::zeroed();
             info.cbSize = std::mem::size_of::<SHELLEXECUTEINFOW>() as u32;
@@ -454,16 +455,13 @@ mod native {
         };
         // Permission given: the screen stops asking for it.
         report(0.0);
-        let mut last = -1.0;
-        while unsafe { WaitForSingleObject(process.as_raw_handle(), 250) } == WAIT_TIMEOUT {
-            if let Some(percent) = std::fs::read_to_string(progress).ok().and_then(|text| text.trim().parse::<f64>().ok()) {
-                let share = (percent / 100.0).clamp(0.0, 1.0);
-                if share > last { last = share; report(share); }
-            }
+        if unsafe { WaitForSingleObject(process.as_raw_handle(), u32::MAX) } != WAIT_OBJECT_0 {
+            return Err(super::INSTALL_ERROR.into());
         }
         let mut code = 1u32;
-        unsafe { GetExitCodeProcess(process.as_raw_handle(), &mut code) };
-        let _ = std::fs::remove_file(progress);
+        if unsafe { GetExitCodeProcess(process.as_raw_handle(), &mut code) } == 0 {
+            return Err(super::INSTALL_ERROR.into());
+        }
         match code {
             0 | 3010 => Ok(code),
             1602 | 1223 => Err(super::DECLINED.into()),

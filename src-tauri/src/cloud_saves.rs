@@ -324,7 +324,7 @@ async fn run(app: &AppHandle, game: &Game, phase: Phase, resolution: Option<&Res
                 let at = crate::model::now();
                 // A copy the player chose to replace is kept for good; a plain sync keeps the newest five.
                 let kept = if phase == Phase::Resolve {
-                    local::keep_aside(&location.root, &backups, &game.id, "local", at, &files).map(|_| ())
+                    local::keep_aside(&location.root, &backups, &key, "local", at, &files).map(|_| ())
                 } else { local::back_up(&location.root, &backups, &key, at).map(|_| ()) };
                 if let Err(error) = kept {
                     if phase == Phase::Resolve {
@@ -349,7 +349,7 @@ async fn run(app: &AppHandle, game: &Game, phase: Phase, resolution: Option<&Res
             }
             (Direction::Upload, Phase::AfterSession | Phase::Manual | Phase::Resolve) if !files.is_empty() => {
                 if phase == Phase::Resolve && !cloud.is_empty() {
-                    if let Err(error) = keep_cloud_copy(&http, (&user, &client, &access), &location, &cloud, state.dir(), &backups, &game.id).await {
+                    if let Err(error) = keep_cloud_copy(&http, (&user, &client, &access), &location, &cloud, state.dir(), &backups, &key).await {
                         failure::warn(Code::SaveBackupFailed, &format!("saves {}: the cloud's copy not kept, nothing uploaded ({error})", game.id));
                         failed = true;
                         continue;

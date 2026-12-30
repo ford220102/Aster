@@ -10,7 +10,6 @@ mod guide_gesture;
 mod guide_pad_state;
 #[cfg(windows)]
 #[path = "steam_controller.rs"]
-#[allow(dead_code)] // Not started since 21 Dec: the Steam Controller is not supported (see the SDL hints below).
 mod steam_controller;
 #[cfg(any(windows, test))]
 #[path = "guide_call.rs"]
@@ -51,12 +50,26 @@ static STEAM_CONTROLLER: AtomicBool = AtomicBool::new(false);
 pub(crate) fn steam_controller_connected() -> bool {
     STEAM_CONTROLLER.load(AtomicOrdering::Acquire)
 }
+/// Steam, or SteamlessController, runs and manages the Steam Controller (steam_controller.rs).
+#[cfg(windows)]
+static STEAM_MANAGES_PAD: AtomicBool = AtomicBool::new(false);
+#[cfg(windows)]
+pub(crate) fn steam_manages_pad() -> bool {
+    STEAM_MANAGES_PAD.load(AtomicOrdering::Acquire)
+}
+/// A game or another program is in front and has the pad: no panel, curtain or window of Aster's over it.
+#[cfg(windows)]
+static PAD_ELSEWHERE: AtomicBool = AtomicBool::new(false);
+#[cfg(windows)]
+fn pad_elsewhere() -> bool {
+    PAD_ELSEWHERE.load(AtomicOrdering::Acquire)
+}
 #[cfg(windows)]
 static PHYSICAL_DUALSENSE: AtomicBool = AtomicBool::new(false);
 /// The connected DualSense is on Bluetooth: some games read it only on the cable.
 #[cfg(windows)]
 static DUALSENSE_WIRELESS: AtomicBool = AtomicBool::new(false);
-static XBOX_BRIDGE_PAD: AtomicBool = AtomicBool::new(false);
+static XBOX_BRIDGE_PAD: AtomicU8 = AtomicU8::new(0);
 
 /// Andrea, 14 Dec: the DualSense light bar follows Aster's accent colour, in Aster only. `0x01RRGGBB`; 0 = none yet.
 static PAD_LIGHT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
@@ -206,6 +219,11 @@ pub(crate) fn sdl_pad_connected() -> bool {
 
 #[cfg(windows)]
 pub(crate) fn xbox_bridge_pad_connected() -> bool {
+    xbox_bridge_pad_count() != 0
+}
+
+#[cfg(windows)]
+pub(crate) fn xbox_bridge_pad_count() -> u8 {
     XBOX_BRIDGE_PAD.load(AtomicOrdering::Acquire)
 }
 
@@ -503,6 +521,12 @@ mod native {
 
     /// Every game rests under the panel (panel_hold.rs). One still starting is left to load.
     fn freeze_under_panel(app: &AppHandle, p: &Presentation) {
+        // Focus may have changed again after the presentation was activated.
+        // Never suspend a game under a panel which is not the foreground.
+        if p.surface == 0 || unsafe { GetForegroundWindow() } as isize != p.surface {
+            crate::log::info("Control Center: not holding game because the panel is not foreground");
+            return;
+        }
         let window = p.previous as HWND;
         let game = p.game.or_else(|| (crate::launcher::foreground_is_tracked_game(window) && !hosted_target(*p))
             .then_some(()).and(p.previous_creation).map(|created| crate::audio_devices::GameProcess { pid: p.previous_pid, created }));
@@ -1198,6 +1222,41 @@ mod native {
         assert!(!only_directinput(guid));
     }
 
+    /// SDL tells its HID readers that a device came or went through a hidden window of the thread that started it, and
+    /// leaves that window's messages to its program. steam_controller.rs looks for a pad again only when it is told.
+    fn answer_windows() {
+        use windows_sys::Win32::UI::WindowsAndMessaging::{DispatchMessageW, PeekMessageW, MSG, PM_REMOVE};
+        unsafe {
+            let mut message: MSG = std::mem::zeroed();
+            while PeekMessageW(&mut message, std::ptr::null_mut(), 0, 0, PM_REMOVE) != 0 { DispatchMessageW(&message); }
+        }
+    }
+
+    #[test]
+    fn a_window_of_the_pads_thread_is_told_what_windows_sends_it() {
+        use std::sync::atomic::AtomicU32;
+        use windows_sys::Win32::Foundation::{LPARAM, LRESULT, WPARAM};
+        use windows_sys::Win32::UI::WindowsAndMessaging::{CreateWindowExW, DefWindowProcW, DestroyWindow, PostMessageW,
+            SetWindowLongPtrW, GWLP_WNDPROC, HWND_MESSAGE, WM_DEVICECHANGE};
+        static TOLD: AtomicU32 = AtomicU32::new(0);
+        unsafe extern "system" fn heard(window: HWND, message: u32, w: WPARAM, l: LPARAM) -> LRESULT {
+            if message == WM_DEVICECHANGE { TOLD.fetch_add(1, Ordering::AcqRel); }
+            unsafe { DefWindowProcW(window, message, w, l) }
+        }
+        let class: Vec<u16> = "STATIC\0".encode_utf16().collect();
+        unsafe {
+            let window = CreateWindowExW(0, class.as_ptr(), std::ptr::null(), 0, 0, 0, 0, 0, HWND_MESSAGE,
+                std::ptr::null_mut(), std::ptr::null_mut(), std::ptr::null());
+            assert!(!window.is_null());
+            SetWindowLongPtrW(window, GWLP_WNDPROC, heard as *const () as isize);
+            assert_ne!(PostMessageW(window, WM_DEVICECHANGE, 0, 0), 0);
+            assert_eq!(TOLD.load(Ordering::Acquire), 0);
+            answer_windows();
+            assert_eq!(TOLD.load(Ordering::Acquire), 1);
+            DestroyWindow(window);
+        }
+    }
+
     fn read_pads(app: AppHandle) {
         unsafe {
             // As this thread has always been for the rest of Aster; SDL would choose the other way.
@@ -1256,9 +1315,12 @@ mod native {
             let pad_led = symbol!("SDL_SetGamepadLED", unsafe extern "C" fn(*mut c_void, u8, u8, u8) -> bool, optional);
             let pad_rumble = symbol!("SDL_RumbleGamepad", unsafe extern "C" fn(*mut c_void, u16, u16, u32) -> bool, optional);
             hint(c"SDL_JOYSTICK_ALLOW_BACKGROUND_EVENTS".as_ptr().cast(), c"1".as_ptr().cast());
-            // Andrea, 21 Dec: no Steam Controller support. With Steam running, even in the background, its
-            // Desktop layout sends mouse and keys of its own, and no clean way exists to stop it while Aster
-            // is in front; reading the pad as well made every press arrive twice.
+            // Andrea, 21 Dec: with Steam running, even in the background, its Desktop layout sends mouse and
+            // keys of its own, and no clean way exists to stop it while Aster is in front; reading the pad as
+            // well made every press arrive twice.
+            // SDL's driver stays off: steam_controller.rs reads the 2026 Steam Controller. In front, Aster
+            // drops what Steam repeats (repeated_pads, padKeyEcho.ts). With another program in front and
+            // Steam running, the pad is Steam's, except for the Guide button.
             hint(c"SDL_JOYSTICK_HIDAPI_STEAM".as_ptr().cast(), c"0".as_ptr().cast());
             // Enhanced reports switch a Bluetooth DualSense or DualShock 4 to a report that only SDL reads,
             // until the pad is turned off: the WebView then sees no buttons. The main window has taken its
@@ -1286,6 +1348,7 @@ mod native {
             if let Some(next) = slow_pads_note(&told, slow) { let _ = std::fs::write(&note, next); }
             gamepad_events(false);
             joystick_events(false);
+            super::steam_controller::start(library);
             #[cfg(feature = "qa-virtual-pad")]
             let test_resources = (library as usize, app.state::<crate::store::AppState>().dir().to_path_buf());
             #[cfg(feature = "qa-virtual-pad")]
@@ -1333,8 +1396,7 @@ mod native {
             let mut gameplay = false;
             let mut last_renderer: Option<crate::audio_devices::GameProcess> = None;
             let mut left_game_for: Option<(isize, Instant)> = None;
-            let mut xbox_rumble = (crate::dualsense_xbox::Rumble::default(), Instant::now());
-            let mut xbox_recipient: Option<u32> = None;
+            let mut xbox_rumbles = HashMap::<u32, (crate::dualsense_xbox::Rumble, Instant)>::new();
             let mut pad_signature = 0u64;
         let mut pad_used = 0u64;
             let mut last_active_guid: Option<[u8; 16]> = None;
@@ -1358,6 +1420,7 @@ mod native {
                 #[cfg(feature = "qa-virtual-pad")]
                 if let Some(test) = test_pad.as_mut() { test.poll(); }
                 update();
+                answer_windows();
                 let mut inventory = None;
                 let mut topology_changed = false;
                 let scan_due = scan.elapsed() >= Duration::from_secs(1);
@@ -1410,7 +1473,7 @@ mod native {
                             super::PHYSICAL_DUALSENSE.store(connected.iter().any(|(_, pad)| pad.identity.physical_dualsense()), Ordering::Release);
                             super::DUALSENSE_WIRELESS.store(connected.iter().any(|(_, pad)| pad.identity.physical_dualsense()
                                 && pad_connection.map_or(0, |read| read(pad.handle)) == 2), Ordering::Release);
-                    super::XBOX_BRIDGE_PAD.store(connected.iter().any(|(_, pad)| pad.identity.becomes_xbox()), Ordering::Release);
+                    super::XBOX_BRIDGE_PAD.store(connected.iter().filter(|(_, pad)| pad.identity.becomes_xbox()).count().min(4) as u8, Ordering::Release);
                             connected.sort_by_key(|(id, _)| **id);
                             if let Ok(mut inventory) = super::CONNECTED_PADS.lock() {
                                 *inventory = connected.into_iter().map(|(_, pad)| super::ConnectedPad {
@@ -1646,16 +1709,25 @@ mod native {
                         pad.identity.touchpad_view(), |button| pressed(pad.handle, button));
                     pad.mute.update(home, all, &positions);
                 }
-                if xbox_requested || xbox_recipient.is_some() {
-                    // Any real pad that is not an Xbox one already: the one in use first, then a DualSense.
-                    let source = pads.iter().filter(|(_, pad)| pad.identity.becomes_xbox()
-                        && pad_connected.is_none_or(|connected| connected(pad.handle)))
-                        .min_by_key(|(id, pad)| (pad_state.active_id != Some(**id), !pad.identity.physical_dualsense(), **id))
-                        .filter(|_| xbox_requested);
-                    // Stop the actual recipient on a pad switch or session end. Never clear
-                    // another player's motors, and never replay old trigger values on a new pad.
-                    if let Some(id) = xbox_recipient.filter(|&id| source.is_none_or(|(&next, _)| next != id)) {
-                        if let Some(pad) = pads.get(&id) {
+                if xbox_requested || !xbox_rumbles.is_empty() {
+                    let mut sources: Vec<_> = pads.iter().filter(|(_, pad)| xbox_requested && pad.identity.becomes_xbox()
+                        && pad_connected.is_none_or(|connected| connected(pad.handle))).collect();
+                    // Preserve the previous first-player preference when assigning new slots. Existing
+                    // assignments are stable in the bridge, regardless of which controller was used last.
+                    sources.sort_unstable_by_key(|(id, pad)| (pad_state.active_id != Some(**id), !pad.identity.physical_dualsense(), **id));
+                    let recipient = foreground_renderer.filter(|_| !crate::notice_overlay::choosing_in_game(foreground)
+                        && pad_mouse.get(window_pid(foreground)) != Some(true));
+                    let wanted = crate::dualsense_xbox::update(now, recipient, sources.into_iter().map(|(&id, pad)| {
+                        let handle = pad.handle;
+                        let mute = pad.mute;
+                        (id, move || crate::dualsense_xbox::XboxInput::from_sdl(
+                            |button| pressed(handle, button) && !mute.hides_from_game(button),
+                            |index| if mute.hides_axis_from_game(index) { 0 } else { axis(handle, index) }))
+                    }).collect());
+                    // Stop only controllers whose feedback stopped or whose assignment disappeared.
+                    xbox_rumbles.retain(|id, _| {
+                        if wanted.iter().any(|(source, rumble)| source == id && *rumble != [0; 4]) { return true; }
+                        if let Some(pad) = pads.get(id) {
                             if let Some(rumble) = pad_rumble {
                                 if rumble(pad.handle, 0, 0, 0) { crate::pad_haptics::invalidate_wave_mode(); }
                             }
@@ -1664,39 +1736,23 @@ mod native {
                                 effect(pad.handle, state.as_ptr().cast(), state.len() as c_int);
                             }
                         }
-                        xbox_recipient = None;
-                        xbox_rumble.0 = [0; 4];
-                    }
-                    // While the shortcut has made the pad a mouse and keyboard over the game, the virtual Xbox pad
-                    // rests as it does under a choice on screen, and the game gets it back when it is turned off.
-                    let recipient = foreground_renderer.filter(|_| !crate::notice_overlay::choosing_in_game(foreground)
-                        && pad_mouse.get(window_pid(foreground)) != Some(true));
-                    let wanted = crate::dualsense_xbox::update(now, recipient, source.map(|(&id, pad)| {
-                        let handle = pad.handle;
-                        // Andrea, 23 Dec: Home + R2 / L2 is the volume, not the game's trigger. What is pressed
-                        // after Home never reaches the game, until it is let go; the sticks and whatever was
-                        // already held keep flowing.
-                        let mute = pad.mute;
-                        (id, move || crate::dualsense_xbox::XboxInput::from_sdl(
-                            |button| pressed(handle, button) && !mute.hides_from_game(button),
-                            |index| if mute.hides_axis_from_game(index) { 0 } else { axis(handle, index) }))
-                    }));
-                    // The game's vibration, played on the real pad: the two motors, and the trigger motors
-                    // of an Xbox pad as the DualSense's own trigger vibration. A lasting one is renewed.
-                    let renew = wanted != [0; 4] && now.duration_since(xbox_rumble.1) >= Duration::from_secs(2);
-                    if let Some((&id, pad)) = source.filter(|_| wanted != xbox_rumble.0 || renew) {
+                        false
+                    });
+                    for (id, wanted) in wanted.into_iter().filter(|(_, rumble)| *rumble != [0; 4]) {
+                        let Some(pad) = pads.get(&id) else { continue; };
+                        let previous = xbox_rumbles.get(&id).map_or([0; 4], |(rumble, _)| *rumble);
+                        let renew = xbox_rumbles.get(&id).is_some_and(|(_, at)| now.duration_since(*at) >= Duration::from_secs(2));
+                        if wanted == previous && !renew { continue; }
                         let sony = pad.identity.physical_dualsense();
-                        // A pad without motors in its triggers plays their vibration on the small motor, at half strength.
                         let high = if sony { wanted[1] } else { wanted[1].max(wanted[2].max(wanted[3]) / 2) };
                         if let Some(rumble) = pad_rumble {
                             if rumble(pad.handle, wanted[0], high, 3000) && sony { crate::pad_haptics::invalidate_wave_mode(); }
                         }
-                        if let Some(effect) = pad_effect.filter(|_| sony && wanted[2..] != xbox_rumble.0[2..]) {
+                        if let Some(effect) = pad_effect.filter(|_| sony && wanted[2..] != previous[2..]) {
                             let state = crate::dualsense_xbox::trigger_effect(wanted[2], wanted[3]);
                             effect(pad.handle, state.as_ptr().cast(), state.len() as c_int);
                         }
-                        xbox_rumble = (wanted, now);
-                        xbox_recipient = (wanted != [0; 4]).then_some(id);
+                        xbox_rumbles.insert(id, (wanted, now));
                     }
                 }
                 // The pad that opened the confirmation owns it. A hot-plug or another
@@ -1879,6 +1935,7 @@ mod native {
                     pads.iter().filter_map(|(&id, pad)| pressed(pad.handle, 1).then_some(id)).min()
                 });
                 navigation_pads.clear();
+                let repeated = super::guide_pad_state::repeated_pads(pads.values().map(|pad| &pad.identity), super::pad_elsewhere());
                 let activity = if gameplay || call_options { None } else { active_press(pad_state.active_id, pads.iter_mut().filter_map(|(&id, pad)| {
                     let mut buttons = 0u32;
                     for button in 0..SDL_GAMEPAD_BUTTON_COUNT {
@@ -1890,11 +1947,14 @@ mod native {
                     // The TV also reads the raw pad. Do not queue its Back for the main view,
                     // even if the native child closes before the next browser input frame.
                     let main_buttons = crate::site_viewer::TvPad::main_navigation_buttons(&mut pad.youtube_back_held, buttons, youtube_has_input);
+                    // Sampled all the same, so that its held buttons are no new press when it speaks again.
+                    let pressed_now = pad.edges.sample(buttons, axes);
+                    if repeated.contains(&id) { return None; }
                     // While Home is held, and until all of its chord has been let go, none of it is navigation.
                     let (mut shown, mut shown_axes) = (main_buttons, axes);
                     pad.mute.hide(&mut shown, &mut shown_axes);
                     navigation_pads.push(NavigationPad::new(id, shown & !(1 << SDL_GAMEPAD_BUTTON_GUIDE), shown_axes, pad.youtube_back_held != 0, panel_ticket, pad.mute.in_progress()));
-                    pad.edges.sample(buttons, axes).then_some(id)
+                    pressed_now.then_some(id)
                 })) };
                 // Publish A and B before the UI can act on this sample. The 120 ms deadline is
                 // only a watchdog for lost reports, never a delay after a physical release.
@@ -1912,7 +1972,9 @@ mod native {
                         .and_then(|elapsed| u64::try_from(elapsed.as_millis()).ok());
                     (id, unix_ms)
                 });
-                if (inventory.is_some() || !gameplay) && pad_state.update(inventory, activity) {
+                let manager_changed = pad_state.set_steam_manager(super::steam_manages_pad());
+                let inventory_changed = (inventory.is_some() || !gameplay) && pad_state.update(inventory, activity);
+                if manager_changed || inventory_changed {
                     *super::PAD_STATE.lock().unwrap() = pad_state.clone();
                     for target in ["main", "external-keyboard", "app-hints"] {
                         let _ = app.emit_to(target, "aster-pad-state", &pad_state);
@@ -2055,6 +2117,7 @@ mod native {
                             crate::pad_front::describe(foreground)));
                     }
                 }
+                super::PAD_ELSEWHERE.store(!panel_open && !aster && (question || !crate::launch_curtain::covering_main()) && (gameplay || elsewhere), Ordering::Release);
                 if nobody.due(now, foreground.is_null() && !pads.is_empty() && !panel_open && !gameplay && last_renderer.is_none()
                     && input_available && last_owner != 0 && last_owner != std::process::id() && !crate::launch_curtain::covering_main()
                     && crate::app_controller::input_desktop_matches()) {
@@ -2078,7 +2141,7 @@ mod native {
                 // volume a second time through the desktop mapping.
                 // A trigger or button of a Home chord still down after Home was let go is not a press either.
                 let chord_ending = pads.values().any(|pad| pad.mute.active());
-                let controller = super::guide_pad_state::navigation_pad(pad_state.active_id, pads.keys().copied())
+                let controller = super::guide_pad_state::navigation_pad(pad_state.active_id, pads.keys().copied().filter(|id| !repeated.contains(id)))
                     .filter(|_| !guide_down && !guide_previously_down && !chord_ending)
                     .and_then(|id| pads.get(&id).map(|pad| (id, pad)));
                 let youtube_device = controller.filter(|_| !presented()).map(|(id, pad)| (id, pad.handle));
@@ -4527,6 +4590,56 @@ mod native {
         true
     }
 
+    // A successful activation request alone is not evidence that the panel is
+    // receiving input. Windows or another app may still own the foreground.
+    // Every path, including recovery, has to observe the actual target.
+    fn confirm_panel_focus<T: Copy + Eq>(target: T, front: impl Fn() -> T,
+        request: impl FnOnce(), recovery: impl FnOnce()) -> bool {
+        if front() == target { return true; }
+        request();
+        if front() == target { return true; }
+        recovery();
+        front() == target
+    }
+
+    #[test]
+    fn panel_focus_requires_observed_foreground_after_request_and_recovery() {
+        use std::cell::Cell;
+        let front = Cell::new(1);
+        // An API acknowledgement without actual foreground must not open the panel.
+        assert!(!confirm_panel_focus(2, || front.get(), || {}, || {}));
+        // Recovery actually moved the foreground.
+        assert!(confirm_panel_focus(2, || front.get(), || {}, || front.set(2)));
+        // Already active: don't request or retry unnecessarily.
+        assert!(confirm_panel_focus(2, || front.get(), || panic!("already active"), || panic!("already active")));
+        // Request activates the target: no fallback.
+        front.set(1);
+        assert!(confirm_panel_focus(2, || front.get(), || front.set(2), || panic!("already active")));
+        // Another unrelated window takes focus during the request.
+        front.set(1);
+        assert!(!confirm_panel_focus(2, || front.get(), || front.set(3), || {}));
+    }
+
+    #[test]
+    fn delayed_foreground_observation_and_refusal_make_at_most_one_recovery() {
+        use std::cell::Cell;
+        let reads = Cell::new(0);
+        let requests = Cell::new(0);
+        let retries = Cell::new(0);
+        let delayed = || {
+            reads.set(reads.get() + 1);
+            // The async request completes only after recovery.
+            if reads.get() >= 3 { 2 } else { 1 }
+        };
+        assert!(confirm_panel_focus(2, delayed, || requests.set(requests.get() + 1),
+            || retries.set(retries.get() + 1)));
+        assert_eq!((reads.get(), requests.get(), retries.get()), (3, 1, 1));
+        reads.set(0); requests.set(0); retries.set(0);
+        assert!(!confirm_panel_focus(2, || { reads.set(reads.get() + 1); 1 },
+            || requests.set(requests.get() + 1), || retries.set(retries.get() + 1)));
+        assert_eq!((reads.get(), requests.get(), retries.get()), (3, 1, 1));
+    }
+
     fn present_detached(app: &AppHandle, id: u32, deferred: &mut Option<HostedSwitch>) -> bool {
         if !detached_requested(app, id) { return detached_refused("request no longer valid"); }
         let Some(request) = PRESENTATION.lock().unwrap().filter(|p| p.id == id && p.phase == Phase::Waiting)
@@ -4553,8 +4666,14 @@ mod native {
             return detached_refused("foreground changed");
         }
         let activation = last_user_input().map(|input| (Instant::now(), input));
-        let focused = unsafe { SetForegroundWindow(hwnd.0) != 0 || GetForegroundWindow() == hwnd.0 };
-        if !focused && !retry_panel_focus(hwnd.0, previous, request, activation.map(|(_, input)| input)) {
+        let focused = confirm_panel_focus(hwnd.0, || unsafe { GetForegroundWindow() }, || {
+            if unsafe { GetForegroundWindow() } == previous { unsafe { SetForegroundWindow(hwnd.0); } }
+        }, || {
+            if unsafe { GetForegroundWindow() } == previous {
+                retry_panel_focus(hwnd.0, previous, request, activation.map(|(_, input)| input));
+            }
+        });
+        if !focused {
             *deferred = yield_game_frame(app, hwnd.0, request, true, activation.map(|(_, input)| input));
             if deferred.is_some() { return false; }
             log_panel_open(false, "separate window", hwnd.0, &request);
@@ -4811,10 +4930,15 @@ mod native {
         } else {
             crate::launcher::to_front(app);
         }
-        let front = unsafe { GetForegroundWindow() };
-        let focused = front == hwnd.0 || ((pending.game.is_none() || front.is_null() || front == foreground)
-            && unsafe { SetForegroundWindow(hwnd.0) != 0 });
-        if !focused && !retry_panel_focus(hwnd.0, foreground, original, input) {
+        let focused = confirm_panel_focus(hwnd.0, || unsafe { GetForegroundWindow() }, || {
+            let front = unsafe { GetForegroundWindow() };
+            if front.is_null() || front == foreground { unsafe { SetForegroundWindow(hwnd.0); } }
+        }, || {
+            if unsafe { GetForegroundWindow() } == foreground {
+                retry_panel_focus(hwnd.0, foreground, original, input);
+            }
+        });
+        if !focused {
             *deferred = yield_game_frame(app, hwnd.0, original, false, input);
             if deferred.is_some() { return false; }
             release_main_topmost(&window, None);

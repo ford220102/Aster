@@ -256,7 +256,7 @@ function SessionDetails({ game, back, priority, onXboxSignIn }: {
   game: Game; back: () => void; priority: number; onXboxSignIn: () => void;
 }) {
   const achievements = useSessionAchievements(game, true);
-  return <AchievementList game={game} list={achievements.list} priority={priority} catalogOnly={achievements.catalogOnly}
+  return <AchievementList game={game} list={achievements.list} priority={priority} catalogOnly={achievements.catalogOnly} personalReadAt={achievements.personalReadAt}
     error={achievements.supported ? achievements.error : t("Achievements unavailable")}
     onChanged={achievements.refresh} onClose={back} onXboxSignIn={onXboxSignIn} />;
 }

@@ -1044,4 +1044,6 @@ export const de: Catalog = {
   "OK": "OK",
   "Show controller shortcuts": "Controller-Kurzbefehle anzeigen",
   "See again what the controller does everywhere, in games too: the Control Center, the window dashboard, the volume, the mouse and keyboard.": "Noch einmal ansehen, was der Controller überall kann, auch in Spielen: Steuerzentrale, Fensterverwaltung, Lautstärke, Maus und Tastatur.",
+  "All reported achievements unlocked": "Alle gemeldeten Erfolge freigeschaltet",
+  "Playback position": "Wiedergabeposition",
 };

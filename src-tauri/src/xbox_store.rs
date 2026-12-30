@@ -83,10 +83,18 @@ fn game_of(item: &Value) -> Option<Game> {
     Some(game)
 }
 
+// The lists endpoint rejects the Latin American Spanish UI locale. Use the supported
+// Spanish request language without changing the independently selected store market.
+fn list_locale_params(language: &str, market: String) -> [(&'static str, String); 2] {
+    let request_language = if language.eq_ignore_ascii_case("es-419") { "es-ES" } else { language };
+    [("gl", market), ("hl", request_language.to_string())]
+}
+
 /// One page of a list, counting from 1, by the store's English name of a genre if given.
 async fn fetch(list: &str, genre: Option<&str>, page: u32, language: &str) -> Result<Page, String> {
     let name = LISTS.iter().find(|(id, _, _)| *id == list).map_or("MostPopular", |(_, _, name)| name);
-    let mut query = vec![("mediaType", "games".to_string()), ("listName", name.to_string()), ("noItems", PAGE_SIZE.to_string()), ("pgNo", page.to_string()), ("gl", gamepass::market(language)), ("hl", language.to_string())];
+    let mut query = vec![("mediaType", "games".to_string()), ("listName", name.to_string()), ("noItems", PAGE_SIZE.to_string()), ("pgNo", page.to_string())];
+    query.extend(list_locale_params(language, gamepass::market(language)));
     if let Some(genre) = genre {
         query.push(("filteredCategories", genre.to_string()));
     }
@@ -269,6 +277,15 @@ fn hit_of(p: &Value) -> Option<SearchHit> {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn list_language_fallback_keeps_the_market() {
+        for language in ["es-419", "ES-419"] {
+            assert_eq!(list_locale_params(language, "UY".into()), [("gl", "UY".to_string()), ("hl", "es-ES".to_string())]);
+        }
+        assert_eq!(list_locale_params("es-ES", "MX".into()), [("gl", "MX".to_string()), ("hl", "es-ES".to_string())]);
+        assert_eq!(list_locale_params("pl-PL", "DE".into()), [("gl", "DE".to_string()), ("hl", "pl-PL".to_string())]);
+    }
 
     #[test]
     fn checks_product_ids() {

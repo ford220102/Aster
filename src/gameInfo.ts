@@ -1,3 +1,4 @@
+import { achievementCountPercent } from "./achievementProgress";
 import { useEffect, useSyncExternalStore } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { achievementSource } from "./achievementLinks";
@@ -130,7 +131,7 @@ export function emulatedAchievements(game: Game) {
   return game.source === "custom" && !!(game.emulatorAchievements || game.emulationPlatform || game.id.startsWith("custom:emu-"));
 }
 
-export type AchievementRead = { list: Achievement[] | null; error: string | null; catalogOnly: boolean };
+export type AchievementRead = { list: Achievement[] | null; error: string | null; catalogOnly: boolean; personalReadAt?: number };
 type EmulatedAchievementRead = { request: Promise<AchievementRead>; expires: number };
 const emulatedAchievementReads = new Map<string, EmulatedAchievementRead>();
 const epicAchievementReads = new Map<string, Promise<AchievementRead>>();
@@ -186,7 +187,8 @@ export function readAchievementList(id: string, source: Game["source"], allowPub
 
 async function loadAchievementList(id: string, personal: Promise<Achievement[]>, allowPublicCatalog: boolean): Promise<AchievementRead> {
   try {
-    return { list: await personal, error: null, catalogOnly: false };
+    const list = await personal;
+    return { list, error: null, catalogOnly: false, personalReadAt: Date.now() };
   } catch (reason) {
     const error = errorText(reason);
     if (allowPublicCatalog && isTauri) {
@@ -200,15 +202,15 @@ async function loadAchievementList(id: string, personal: Promise<Achievement[]>,
 /** Only confirmed personal readings can replace an existing achievement total. */
 export function rememberAchievements(id: string, list: Achievement[]) {
   if (!list.length) return;
-  const unlocked = list.filter((achievement) => achievement.unlocked).length;
-  const progress = { unlocked, total: list.length, percent: Math.round(100 * unlocked / list.length) };
+  const unlocked = list.filter((achievement) => achievement.unlocked === true).length;
+  const progress = { unlocked, total: list.length, percent: achievementCountPercent(unlocked, list.length) ?? 0 };
   useStore.setState((state) => ({
     games: state.games.map((item) => {
       if (item.id !== id) return item;
       if (item.source === "steam") recordSteamAchievementRead(id);
       if (!item.achievements?.total) return { ...item, achievements: progress };
       if (item.source !== "steam" && item.source !== "epic" && !emulatedAchievements(item)) return item;
-      return item.achievements.unlocked === unlocked && item.achievements.total === list.length
+      return item.achievements.unlocked === unlocked && item.achievements.total === list.length && item.achievements.percent === progress.percent
         ? item : { ...item, achievements: progress };
     }),
   }));

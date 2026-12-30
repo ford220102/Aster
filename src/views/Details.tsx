@@ -29,6 +29,7 @@ import { achievementSource } from "../achievementLinks";
 import { canStopLauncherWait, externalInstall, openInstallClient } from "../storeInstall";
 import { AchievementsStat, InstallStat, Stat } from "../components/Stat";
 import { AchievementList, TROPHY } from "../components/AchievementList";
+import { AwNextAchievementRead } from "../components/AwNextAchievementRead";
 import { mergeGameMetadata } from "../components/GameMetadataEditor";
 import { useDetailsThemeCover } from "../components/GameTheme";
 import { TrailerSurface } from "../components/TrailerSurface";
@@ -489,6 +490,7 @@ export function Details() {
   const [showPlaytime, setPlaytimeOpen] = useState(false);
   const playtimeOpen = showPlaytime && playtime.length > 0;
   const [achievements, setAchievements] = useState(false);
+  const [awNextOpen, setAwNextOpen] = useState(false);
   const [achRevision, refreshAchievements] = useState(0);
   const accounts = useStore((state) => state.accounts);
   const steamSession = useStore(() => game?.source === "steam" ? steamAchievementSession() : undefined);
@@ -551,6 +553,7 @@ export function Details() {
     setShotId(null);
     setViewer(null);
     setAchievements(false);
+    setAwNextOpen(false);
     setPlaytimeHovered(false);
     setPlaytimeOpen(false);
     setAchievementResult(null);
@@ -616,6 +619,12 @@ export function Details() {
     })
     .filter(({ id }) => !failedEmulator || id !== "play") : [];
   holdPlayWhileUninstalling(actions, uninstalling);
+  // An explicit one-shot read-only report, never a provider fallback or an
+  // automatic achievement read. Only ordinary installed custom PC games.
+  if (isTauri && game?.source === "custom" && game.installed && game.kind !== "app" && !game.site &&
+      !isCatalog(game) && !isStoreItem(game) && !isEmulatedGame(game) && !move && !install && !uninstalling) {
+    actions.push({ id: "aw-next-achievements", label: t("Achievements") + " · AW Next", icon: TROPHY, run: () => setAwNextOpen(true) });
+  }
   if (steamCancel.ask) actions.push({ id: "cancel", label: t("Cancel download"), icon: null, run: steamCancel.ask });
   // A running game closes from its own page; uninstalling waits until it's closed.
   if (game?.installed && (failedEmulator || running.some((r) => r.id === game.id))) {
@@ -726,7 +735,7 @@ export function Details() {
     setShotId(selectedShotKey);
     if (!selectedShotKey) setZone("actions");
   }, [mediaScope, selectedShotKey, shotId, si, zone]);
-  const fullscreenOverlay = achievements || hasViewing;
+  const fullscreenOverlay = achievements || awNextOpen || hasViewing;
   // Andrea, 10 Dec: the game's theme keeps playing over its pictures; only a video, which has its own sound, stops it.
   // Andrea, 11 Dec (E70): the game's theme goes on while its achievements are open over the page.
   useDetailsThemeCover(detailsId, viewing?.kind === "video" || !!choosing || pickingEdition || pickingDlc || uninstalling || !!askingInstall);
@@ -1186,7 +1195,8 @@ export function Details() {
         setPlaytimeOpen(false);
         actionList.current?.querySelector<HTMLButtonElement>('[data-details-action="hltb"]')?.focus({ preventScroll: true });
       }} />}
-      <AnimatePresence>{achievements && <AchievementList game={game} list={achRead?.list ?? null} error={achRead?.error ?? null} catalogOnly={achRead?.catalogOnly}
+      <AnimatePresence>{awNextOpen && <AwNextAchievementRead key={`${game.id}|${game.name}`} game={game} onClose={() => setAwNextOpen(false)} />}</AnimatePresence>
+      <AnimatePresence>{achievements && <AchievementList game={game} list={achRead?.list ?? null} error={achRead?.error ?? null} catalogOnly={achRead?.catalogOnly} personalReadAt={achRead?.personalReadAt}
         onChanged={() => refreshAchievements((previous) => previous + 1)}
         onClose={() => setAchievements(false)} />}</AnimatePresence>
 

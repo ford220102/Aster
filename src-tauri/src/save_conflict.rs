@@ -273,7 +273,7 @@ fn keep_local(state: &AppState, id: &str) -> Result<Kept, String> {
             LocalPlan::Copy { complete } => complete,
         };
         let at = crate::model::now();
-        let folder = backup_folder(state, id);
+        let folder = backup_folder(state, id).map_err(|_| "Aster couldn't copy this PC's saves".to_owned())?;
         let mut target = folder.join(format!("local-{at}"));
         let mut n = 1;
         while target.exists() { target = folder.join(format!("local-{at}-{n}")); n += 1; }
@@ -304,8 +304,8 @@ fn keep_local(state: &AppState, id: &str) -> Result<Kept, String> {
 }
 
 /// Where a game's kept copies go.
-fn backup_folder(state: &AppState, id: &str) -> PathBuf {
-    state.dir().join("Save backups").join(id.chars().map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' { c } else { '_' }).collect::<String>())
+fn backup_folder(state: &AppState, id: &str) -> std::io::Result<PathBuf> {
+    local::steam_backup_folder(&state.dir().join("Save backups"), id)
 }
 
 // The Steam Cloud copy is read with Aster's own Steam session (aurelia_steam.rs) while the player is still
@@ -405,7 +405,7 @@ fn write_cloud_copy(folder: &Path, files: &[crate::aurelia_steam::CloudSave]) ->
 /// session of its own for the account signed in here: then the cloud's copy can't be kept first.
 #[tauri::command]
 pub(crate) async fn prepare_steam_cloud_saves(app: AppHandle, id: String) -> bool {
-    let found = { let state = app.state::<AppState>(); steam_game(&state, &id).map(|steam| (steam, backup_folder(&state, &id))) };
+    let found = { let state = app.state::<AppState>(); steam_game(&state, &id).and_then(|steam| backup_folder(&state, &id).ok().map(|folder| (steam, folder))) };
     let Some((steam, folder)) = found else { return false };
     if !crate::aurelia_steam::linked_for(steam.1).await { return false; }
     if usable_fetch(&id).is_none() { start_fetch(&id, folder, steam); }
@@ -451,7 +451,7 @@ fn planned_fetch(id: &str) -> (FetchPlan, Option<Fetch>) {
 /// Starts reading the Steam Cloud copy for the choice about to be shown, unless a download for it is
 /// already running or done.
 fn fetch_ahead(app: &AppHandle, id: &str) {
-    let found = { let state = app.state::<AppState>(); steam_game(&state, id).map(|steam| (steam, backup_folder(&state, id))) };
+    let found = { let state = app.state::<AppState>(); steam_game(&state, id).and_then(|steam| backup_folder(&state, id).ok().map(|folder| (steam, folder))) };
     if let Some((steam, folder)) = found {
         if usable_fetch(id).is_none() { start_fetch(id, folder, steam); }
     }
@@ -464,7 +464,7 @@ async fn keep_cloud(app: &AppHandle, id: &str, wait: Duration, needed: bool) -> 
     let id = id.to_owned();
     let tail = if needed { ", Steam not answered" } else { " (spare copy)" };
     let note = |text: String| if needed { failure::warn(Code::SaveBackupFailed, &text) } else { failure::log("INFO", Code::SaveBackupFailed, &text) };
-    let found = { let state = app.state::<AppState>(); steam_game(&state, &id).map(|steam| (steam, backup_folder(&state, &id))) };
+    let found = { let state = app.state::<AppState>(); steam_game(&state, &id).and_then(|steam| backup_folder(&state, &id).ok().map(|folder| (steam, folder))) };
     let Some((steam, folder)) = found else {
         note(format!("saves {id}: Steam game or user unknown, the Steam Cloud copy not kept"));
         return Err(FAILED.to_owned());

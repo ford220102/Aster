@@ -1,4 +1,4 @@
-//! Uses an installed libvirtualgamepad driver to expose one Xbox One controller for Aster launches.
+//! Uses the installed virtual gamepad drivers to expose independently routed Xbox controllers.
 //! The driver owns the child device for the lifetime of the client handle.
 
 use crate::audio_devices::GameProcess;
@@ -44,6 +44,47 @@ pub(crate) struct XboxInput {
     buttons: u32,
     sticks: [i16; 4],
     triggers: [u8; 2],
+}
+
+#[derive(Clone, Copy, Default)]
+struct DeadZones { left: u8, right: u8 }
+
+fn dead_zone_percent(value: Option<u64>) -> u8 {
+    value.filter(|value| *value <= 50).unwrap_or(0) as u8
+}
+
+impl DeadZones {
+    fn from_preferences(app: &tauri::AppHandle) -> Self {
+        use tauri::Manager;
+        let state = app.state::<crate::store::AppState>();
+        let user = state.user.lock().unwrap_or_else(|error| error.into_inner());
+        let prefs = user.settings.aster.as_ref();
+        let percent = |key| dead_zone_percent(prefs.and_then(|prefs| prefs.get(key)).and_then(serde_json::Value::as_u64));
+        Self { left: percent("virtualLeftDeadZone"), right: percent("virtualRightDeadZone") }
+    }
+
+    fn filter(self, mut input: XboxInput) -> XboxInput {
+        let [lx, ly, rx, ry] = input.sticks;
+        let [lx, ly] = radial_dead_zone([lx, ly], self.left);
+        let [rx, ry] = radial_dead_zone([rx, ry], self.right);
+        input.sticks = [lx, ly, rx, ry];
+        input
+    }
+}
+
+// Use the full signed SDL/XInput range. The zero preference is an exact
+// passthrough (including diagonal endpoints). Enabled zones map a circle
+// continuously to the unit circle, preserving direction and full axial throw.
+fn radial_dead_zone(stick: [i16; 2], percent: u8) -> [i16; 2] {
+    if percent == 0 || percent > 50 { return stick; }
+    let normalize = |value: i16| f64::from(value) / if value < 0 { 32768.0 } else { 32767.0 };
+    let [x, y] = stick.map(normalize);
+    let radius = x.hypot(y);
+    let dead = f64::from(percent) / 100.0;
+    if radius <= dead { return [0; 2]; }
+    let scale = ((radius - dead) / (1.0 - dead)).min(1.0) / radius;
+    let denormalize = |value: f64| (value * if value < 0.0 { 32768.0 } else { 32767.0 }).round() as i16;
+    [denormalize(x * scale), denormalize(y * scale)]
 }
 
 impl XboxInput {
@@ -103,14 +144,14 @@ struct XboxDevice {
 }
 
 trait Controller: Sized {
-    fn open() -> io::Result<Self>;
+    fn open(slot: usize) -> io::Result<Self>;
     fn feedback(&self) -> Option<Rumble>;
     /// True only when a new, non-neutral report was sent.
     fn update(&mut self, input: XboxInput) -> io::Result<bool>;
 }
 
 impl Controller for XboxDevice {
-    fn open() -> io::Result<Self> {
+    fn open(_slot: usize) -> io::Result<Self> {
         let mut size = 0;
         let status = unsafe { CM_Get_Device_Interface_List_SizeW(&mut size, &INTERFACE, null(), 0) };
         if status != 0 || !(2..=32768).contains(&size) { return Err(unavailable("virtual gamepad driver not found")); }
@@ -179,6 +220,7 @@ impl Drop for XboxDevice {
 }
 
 struct Session {
+    dead_zones: DeadZones,
     // A setup may outlast the abandoned-launch timeout. Only its own watcher
     // can keep the idle slot alive until the game confirms its renderer.
     launch: std::sync::Weak<()>,
@@ -198,8 +240,8 @@ enum Pad {
 }
 
 impl Controller for Pad {
-    fn open() -> io::Result<Self> {
-        if crate::xbox360_pad::wanted() { crate::xbox360_pad::Pad::open().map(Self::Classic) } else { XboxDevice::open().map(Self::One) }
+    fn open(slot: usize) -> io::Result<Self> {
+        if crate::xbox360_pad::wanted() { crate::xbox360_pad::Pad::open(slot).map(Self::Classic) } else { XboxDevice::open(slot).map(Self::One) }
     }
 
     fn feedback(&self) -> Option<Rumble> {
@@ -224,8 +266,21 @@ impl Controller for Pad {
     }
 }
 
+const MAX_PADS: usize = 4;
 struct Bridge<D = Pad> {
     sessions: HashMap<String, Session>,
+    slots: [Slot<D>; MAX_PADS],
+    assignments: [Option<u32>; MAX_PADS],
+}
+
+impl<D> Default for Bridge<D> {
+    fn default() -> Self {
+        Self { sessions: HashMap::new(), slots: std::array::from_fn(Slot::new), assignments: [None; MAX_PADS] }
+    }
+}
+
+struct Slot<D> {
+    index: usize,
     device: Option<D>,
     retry_after: Option<Instant>,
     control: InputGate,
@@ -233,11 +288,35 @@ struct Bridge<D = Pad> {
     rumble: Rumble,
 }
 
-impl<D> Default for Bridge<D> {
-    fn default() -> Self {
-        Self { sessions: HashMap::new(), device: None, retry_after: None,
-            control: InputGate::default(), told: None, rumble: Rumble::default() }
+impl<D> Slot<D> {
+    fn new(index: usize) -> Self {
+        Self { index, device: None, retry_after: None, control: InputGate::default(), told: None, rumble: [0; 4] }
     }
+    fn can_open(&self, now: Instant) -> bool {
+        self.device.is_none() && self.retry_after.is_none_or(|retry| retry <= now)
+    }
+}
+
+// Existing connected players always retain their own slot. New SDL instance IDs
+// fill vacant assignments in source order; a disconnected player's virtual device stays parked.
+fn assign_sources(assignments: &mut [Option<u32>; MAX_PADS], connected: &[u32]) {
+    for assignment in assignments.iter_mut() {
+        if assignment.is_some_and(|id| !connected.contains(&id)) { *assignment = None; }
+    }
+    for &id in connected {
+        if assignments.contains(&Some(id)) { continue; }
+        if let Some(empty) = assignments.iter_mut().find(|slot| slot.is_none()) { *empty = Some(id); }
+    }
+}
+
+#[cfg(test)]
+impl<D> std::ops::Deref for Bridge<D> {
+    type Target = Slot<D>;
+    fn deref(&self) -> &Self::Target { &self.slots[0] }
+}
+#[cfg(test)]
+impl<D> std::ops::DerefMut for Bridge<D> {
+    fn deref_mut(&mut self) -> &mut Self::Target { &mut self.slots[0] }
 }
 
 #[derive(Default)]
@@ -280,12 +359,12 @@ impl InputGate {
     }
 }
 
-impl<D: Controller> Bridge<D> {
+impl<D: Controller> Slot<D> {
     fn ensure_device(&mut self, now: Instant) {
         if self.device.is_some() || self.retry_after.is_some_and(|retry| retry > now) { return; }
-        match D::open() {
+        match D::open(self.index) {
             Ok(device) => {
-                crate::log::info("virtual Xbox pad: created");
+                crate::log::info(&format!("virtual Xbox pad: created slot={}", self.index + 1));
                 self.device = Some(device);
                 self.retry_after = None;
                 self.told = None;
@@ -297,13 +376,36 @@ impl<D: Controller> Bridge<D> {
         }
     }
 
+}
+
+impl<D: Controller> Bridge<D> {
     fn settle(&mut self) {
         if self.sessions.is_empty() {
-            self.device = None;
-            self.retry_after = None;
-            self.control = InputGate::default();
-            self.rumble = Rumble::default();
-            self.told = None;
+            self.slots = std::array::from_fn(Slot::new);
+            self.assignments = [None; MAX_PADS];
+        }
+    }
+
+    fn expire(&mut self, now: Instant) {
+        self.sessions.retain(|_, session| session.renderer.is_some() || session.kept
+            || now.saturating_duration_since(session.requested_at) < Duration::from_secs(180) || session.launch.strong_count() != 0);
+        self.settle();
+    }
+
+    // Reserve only proven vacant XInput capacity, before launch when possible.
+    // The local budget is consumed immediately, even before Windows enumerates a just-created device.
+    fn reserve(&mut self, now: Instant, count: usize, mut vacant: impl FnMut() -> usize) {
+        let count = count.min(MAX_PADS);
+        if !self.slots[..count].iter().any(|slot| slot.can_open(now)) { return; }
+        let mut free = vacant();
+        for slot in &mut self.slots[..count] {
+            if !slot.can_open(now) { continue; }
+            if free == 0 {
+                slot.retry_after = Some(now + Duration::from_secs(1));
+                continue;
+            }
+            slot.ensure_device(now);
+            if slot.device.is_some() { free -= 1; }
         }
     }
 
@@ -324,7 +426,18 @@ fn reserve_before_launch(connected: bool, other_pad: bool, mut vacant: impl FnMu
     connected || (!other_pad && (0..4).all(&mut vacant))
 }
 
-pub(crate) fn prepare(id: &str, requested_at: Instant, connected: bool, launch: std::sync::Weak<()>) {
+fn vacant_xinput_slots() -> usize {
+    use windows::Win32::UI::Input::XboxController::{XInputGetCapabilities, XINPUT_CAPABILITIES, XINPUT_FLAG};
+    // An earlier crash may have left Aster's own USB/IP devices behind.
+    if crate::xbox360_pad::wanted() && crate::xbox360_pad::cleanup_once().is_err() { return 0; }
+    (0..4).filter(|&slot| {
+        let status = unsafe { XInputGetCapabilities(slot, XINPUT_FLAG(0), &mut XINPUT_CAPABILITIES::default()) };
+        status == windows_sys::Win32::Foundation::ERROR_DEVICE_NOT_CONNECTED
+    }).count()
+}
+
+pub(crate) fn prepare(app: &tauri::AppHandle, id: &str, requested_at: Instant, connected: bool, launch: std::sync::Weak<()>) {
+    let dead_zones = DeadZones::from_preferences(app);
     use windows::Win32::UI::Input::XboxController::{XInputGetCapabilities, XINPUT_CAPABILITIES, XINPUT_FLAG};
     // Raw Input can see a DualSense before SDL can open it. Only discount that
     // specific fallback. Another SDL pad or an uncertain XInput slot still wins.
@@ -336,11 +449,14 @@ pub(crate) fn prepare(id: &str, requested_at: Instant, connected: bool, launch: 
     });
     let mut bridge = BRIDGE.lock().unwrap_or_else(|error| error.into_inner());
     if bridge.sessions.get(id).is_some_and(|old| old.requested_at >= requested_at) { return; }
-    bridge.sessions.insert(id.to_owned(), Session { launch, requested_at, renderer: None, kept: false, live: false, submitted: false });
+    bridge.sessions.insert(id.to_owned(), Session { dead_zones, launch, requested_at, renderer: None, kept: false, live: false, submitted: false });
     REQUESTED.store(true, Ordering::Release);
     // Older games enumerate XInput when they start; create the idle pad before spawning them.
-    if reserve { bridge.ensure_device(Instant::now()); }
-    else if bridge.device.is_none() {
+    if reserve {
+        let count = usize::from(crate::guide::xbox_bridge_pad_count()).max(1);
+        bridge.reserve(Instant::now(), count, vacant_xinput_slots);
+    }
+    else if bridge.slots.iter().all(|slot| slot.device.is_none()) {
         crate::log::info(if other_pad { "virtual Xbox pad: reservation skipped, another controller present" }
             else { "virtual Xbox pad: reservation skipped, XInput bus not confirmed vacant" });
     }
@@ -364,15 +480,17 @@ pub(crate) fn keep(id: &str, requested_at: Instant) {
 }
 
 /// The player turned the Xbox pad on over the game in progress. It lasts as long as the game, or until turned off.
-pub(crate) fn start_live(id: &str, launched_at: Instant, renderer: Option<GameProcess>) {
+pub(crate) fn start_live(app: &tauri::AppHandle, id: &str, launched_at: Instant, renderer: Option<GameProcess>) {
+    let dead_zones = DeadZones::from_preferences(app);
     let mut bridge = BRIDGE.lock().unwrap_or_else(|error| error.into_inner());
     if bridge.sessions.contains_key(id) { return; }
     bridge.sessions.insert(id.to_owned(), Session {
+        dead_zones,
         launch: std::sync::Weak::new(), requested_at: launched_at, renderer, kept: true, live: true, submitted: false,
     });
     REQUESTED.store(true, Ordering::Release);
-    bridge.retry_after = None;
-    bridge.ensure_device(Instant::now());
+    for slot in &mut bridge.slots { slot.retry_after = None; }
+    bridge.reserve(Instant::now(), usize::from(crate::guide::xbox_bridge_pad_count()).max(1), vacant_xinput_slots);
     crate::log::info(&format!("virtual Xbox pad: turned on during {id}"));
 }
 
@@ -410,9 +528,9 @@ fn pad_state(confirmed: bool, foreground: bool, active: bool, released: bool) ->
 }
 
 /// Andrea, 14 Dec: «vibrazioni perse» with the DualSense shown as an Xbox pad. Returns what the game wants the
-/// pad to do now, for the caller to play on the real DualSense; all zero while the game is not in front.
-pub(crate) fn update(now: Instant, foreground: Option<GameProcess>, source: Option<(u32, impl FnOnce() -> XboxInput)>) -> Rumble {
-    if !requested() { return Rumble::default(); }
+/// pad to do now, for the caller to play on its own physical controller.
+pub(crate) fn update(now: Instant, foreground: Option<GameProcess>, sources: Vec<(u32, impl FnOnce() -> XboxInput)>) -> Vec<(u32, Rumble)> {
+    if !requested() { return Vec::new(); }
     let mut bridge = BRIDGE.lock().unwrap_or_else(|error| error.into_inner());
     // A game whose window was never confirmed: it is the one in front that belongs to it.
     if let Some(front) = foreground {
@@ -420,38 +538,64 @@ pub(crate) fn update(now: Instant, foreground: Option<GameProcess>, source: Opti
             if crate::launcher::current_game_audio_process(id, front) { session.renderer = Some(front); }
         }
     }
-    let rumble = bridge.tick(now, foreground, source);
+    let rumble = bridge.tick_many(now, foreground, sources, vacant_xinput_slots);
     if bridge.sessions.is_empty() { REQUESTED.store(false, Ordering::Release); }
     rumble
 }
 
 impl<D: Controller> Bridge<D> {
+    #[cfg(test)]
     fn tick(&mut self, now: Instant, foreground: Option<GameProcess>, source: Option<(u32, impl FnOnce() -> XboxInput)>) -> Rumble {
-        self.sessions.retain(|_, session| session.renderer.is_some() || session.kept
-            || now.saturating_duration_since(session.requested_at) < Duration::from_secs(180) || session.launch.strong_count() != 0);
-        self.settle();
-        if self.sessions.is_empty() { return self.rumble; }
+        self.expire(now);
+        if self.sessions.is_empty() { return [0; 4]; }
+        self.slots[0].tick(now, foreground, source, &mut self.sessions, true)
+    }
 
-        // The game owns the virtual slot. An SDL rescan, temporary disconnect or Alt+Tab
-        // only parks it at neutral, even when the game cannot enumerate a replacement.
+    fn tick_many<F: FnOnce() -> XboxInput>(&mut self, now: Instant, foreground: Option<GameProcess>,
+        mut sources: Vec<(u32, F)>, vacant: impl FnMut() -> usize) -> Vec<(u32, Rumble)> {
+        self.expire(now);
+        if self.sessions.is_empty() { return Vec::new(); }
+        let ids: Vec<_> = sources.iter().map(|(id, _)| *id).collect();
+        assign_sources(&mut self.assignments, &ids);
+        // Only reserve through the highest assigned slot; a disconnected slot is kept alive.
+        let needed = self.assignments.iter().rposition(Option::is_some).map_or(0, |index| index + 1);
+        self.reserve(now, needed, vacant);
+        let mut feedback = Vec::with_capacity(MAX_PADS);
+        for (slot, &assignment) in self.slots.iter_mut().zip(&self.assignments) {
+            let source = assignment.and_then(|id| sources.iter().position(|(source, _)| *source == id))
+                .map(|index| sources.swap_remove(index));
+            let rumble = slot.tick(now, foreground, source, &mut self.sessions, false);
+            if let Some(id) = assignment { feedback.push((id, rumble)); }
+        }
+        feedback
+    }
+}
+
+impl<D: Controller> Slot<D> {
+    fn tick(&mut self, now: Instant, foreground: Option<GameProcess>, source: Option<(u32, impl FnOnce() -> XboxInput)>,
+        sessions: &mut HashMap<String, Session>, may_open: bool) -> Rumble {
+        // The game owns each virtual slot. An SDL rescan, temporary disconnect or Alt+Tab
+        // only parks that slot at neutral, without moving the other players.
         let connected = source.is_some();
-        if connected { self.ensure_device(now); }
+        if connected && may_open { self.ensure_device(now); }
         let Some(device) = self.device.as_mut() else { return Rumble::default(); };
-        let active = foreground.filter(|front| self.sessions.values().any(|session| session.renderer == Some(*front)));
+        let active = foreground.filter(|front| sessions.values().any(|session| session.renderer == Some(*front)));
         let previous = self.control.owner;
         let input = if let (Some(renderer), Some((id, read))) = (active, source) {
-            self.control.input((renderer, id), read())
+            let zones = sessions.values().find(|session| session.renderer == Some(renderer))
+                .map_or_else(DeadZones::default, |session| session.dead_zones);
+            self.control.input((renderer, id), zones.filter(read()))
         } else {
             self.control = InputGate::default();
             XboxInput::default()
         };
         let state = if !connected { "physical pad unavailable, virtual slot idle" } else {
-            pad_state(active.is_some() || self.sessions.values().any(|session| session.renderer.is_some()),
+            pad_state(active.is_some() || sessions.values().any(|session| session.renderer.is_some()),
                 foreground.is_some(), active.is_some(), self.control.released())
         };
         if self.told != Some(state) {
             self.told = Some(state);
-            crate::log::info(&format!("virtual Xbox pad: {state}"));
+            crate::log::info(&format!("virtual Xbox pad: slot={} {state}", self.index + 1));
         }
         match device.update(input) {
             Err(error) => {
@@ -463,7 +607,7 @@ impl<D: Controller> Bridge<D> {
                 return self.rumble;
             }
             Ok(true) if active.is_some() => {
-                if let Some(session) = self.sessions.values_mut().find(|session| session.renderer == active && !session.submitted) {
+                if let Some(session) = sessions.values_mut().find(|session| session.renderer == active && !session.submitted) {
                     session.submitted = true;
                     crate::log::info(&format!("virtual Xbox pad: first non-neutral report accepted by driver elapsed_ms={}",
                         now.saturating_duration_since(session.requested_at).as_millis()));
@@ -515,7 +659,7 @@ mod tests {
     }
 
     impl Controller for TestPad {
-        fn open() -> io::Result<Self> { Ok(Self::default()) }
+        fn open(slot: usize) -> io::Result<Self> { Ok(Self { slot: slot as u32, ..Self::default() }) }
         fn feedback(&self) -> Option<Rumble> { self.feedback.take() }
         fn update(&mut self, input: XboxInput) -> io::Result<bool> {
             if self.failed { return Err(io::Error::other("test disconnect")); }
@@ -526,7 +670,7 @@ mod tests {
     }
 
     fn game(now: Instant, renderer: GameProcess) -> Session {
-        Session { launch: std::sync::Weak::new(), requested_at: now, renderer: Some(renderer), kept: false, live: false, submitted: false }
+        Session { dead_zones: DeadZones::default(), launch: std::sync::Weak::new(), requested_at: now, renderer: Some(renderer), kept: false, live: false, submitted: false }
     }
 
     fn playing(now: Instant) -> Bridge<TestPad> {
@@ -539,6 +683,133 @@ mod tests {
     }
 
     fn pressed() -> XboxInput { XboxInput { buttons: 1 << 12, ..Default::default() } }
+
+    #[test]
+    fn radial_dead_zones_preserve_zero_and_full_range() {
+        for stick in [[i16::MIN, i16::MIN], [i16::MAX, i16::MAX], [1000, -2000], [0, 0]] {
+            assert_eq!(radial_dead_zone(stick, 0), stick);
+            assert_eq!(radial_dead_zone(stick, 51), stick);
+        }
+        for percent in [1, 25, 50] {
+            for stick in [[i16::MIN, 0], [i16::MAX, 0], [0, i16::MIN], [0, i16::MAX]] {
+                assert_eq!(radial_dead_zone(stick, percent), stick);
+            }
+            assert_eq!(radial_dead_zone([0, 0], percent), [0, 0]);
+        }
+        assert_eq!(radial_dead_zone([8000, 0], 25), [0, 0]);
+        assert_eq!(radial_dead_zone([0, -8192], 25), [0, 0]);
+        assert_eq!(radial_dead_zone([24575, 0], 50), [16383, 0]);
+        let diagonal = radial_dead_zone([32767, 32767], 50);
+        assert_eq!(diagonal, [23170, 23170]);
+        assert_eq!(dead_zone_percent(Some(50)), 50);
+        assert_eq!(dead_zone_percent(Some(51)), 0);
+        assert_eq!(dead_zone_percent(None), 0);
+        assert_eq!(dead_zone_percent(Some(u64::MAX)), 0);
+    }
+
+    #[test]
+    fn each_stick_filters_independently_without_changing_buttons_or_triggers() {
+        let raw = XboxInput { buttons: 42, sticks: [4000, -3000, 4000, -3000], triggers: [1, 255] };
+        let filtered = DeadZones { left: 20, right: 0 }.filter(raw);
+        assert_eq!(filtered, XboxInput { sticks: [0, 0, 4000, -3000], ..raw });
+        let filtered = DeadZones { left: 0, right: 20 }.filter(raw);
+        assert_eq!(filtered, XboxInput { sticks: [4000, -3000, 0, 0], ..raw });
+    }
+
+    #[test]
+    fn game_profile_is_applied_after_focus_changes_and_for_both_players() {
+        let now = Instant::now();
+        let mut bridge = Bridge::<TestPad>::default();
+        bridge.sessions.insert("first".into(), Session { dead_zones: DeadZones { left: 20, right: 0 }, ..game(now, FIRST) });
+        bridge.sessions.insert("second".into(), game(now, SECOND));
+        let input = || XboxInput { sticks: [4000, 0, 0, 0], ..Default::default() };
+        let neutral: fn() -> XboxInput = XboxInput::default;
+        bridge.tick_many(now, Some(FIRST), vec![(1, neutral), (2, neutral)], || 2);
+        bridge.tick_many(now, Some(FIRST), vec![(1, input), (2, input)], || panic!("existing slots"));
+        assert!(bridge.slots[..2].iter().all(|slot| slot.device.as_ref().unwrap().last == neutral()));
+        bridge.tick_many(now, Some(SECOND), vec![(1, neutral), (2, neutral)], || panic!("existing slots"));
+        bridge.tick_many(now, Some(SECOND), vec![(1, input), (2, input)], || panic!("existing slots"));
+        assert!(bridge.slots[..2].iter().all(|slot| slot.device.as_ref().unwrap().last == input()));
+    }
+
+    #[test]
+    fn stable_assignments_preserve_connected_players_and_cap_at_four() {
+        let mut assigned = [None; MAX_PADS];
+        assign_sources(&mut assigned, &[10, 20, 30, 40, 50, 20]);
+        assert_eq!(assigned, [Some(10), Some(20), Some(30), Some(40)]);
+        assign_sources(&mut assigned, &[40, 20, 10, 30]);
+        assert_eq!(assigned, [Some(10), Some(20), Some(30), Some(40)]);
+        assign_sources(&mut assigned, &[40, 20, 30]);
+        assert_eq!(assigned, [None, Some(20), Some(30), Some(40)]);
+        assign_sources(&mut assigned, &[40, 20, 30, 11]);
+        assert_eq!(assigned, [Some(11), Some(20), Some(30), Some(40)]);
+    }
+
+    #[test]
+    fn two_players_have_independent_input_rumble_reconnect_and_exit() {
+        let now = Instant::now();
+        let mut bridge = Bridge::<TestPad>::default();
+        bridge.sessions.insert("game".into(), game(now, FIRST));
+        let neutral: fn() -> XboxInput = XboxInput::default;
+        let a: fn() -> XboxInput = pressed;
+        let b: fn() -> XboxInput = || XboxInput { buttons: 1 << 13, ..Default::default() };
+        bridge.tick_many(now, Some(FIRST), vec![(10, neutral), (20, neutral)], || 2);
+        bridge.slots[0].device.as_ref().unwrap().feedback.set(Some(VIBRATION));
+        let other = [123, 456, 0, 0];
+        bridge.slots[1].device.as_ref().unwrap().feedback.set(Some(other));
+        assert_eq!(bridge.tick_many(now, Some(FIRST), vec![(20, b), (10, a)], || panic!("existing slots")), vec![(10, VIBRATION), (20, other)]);
+        assert_eq!(bridge.slots[0].device.as_ref().unwrap().last, a());
+        assert_eq!(bridge.slots[1].device.as_ref().unwrap().last, b());
+        bridge.tick_many(now, Some(FIRST), vec![(20, b)], || panic!("existing slots"));
+        assert_eq!(bridge.slots[0].device.as_ref().unwrap().last, neutral());
+        assert_eq!(bridge.slots[1].device.as_ref().unwrap().last, b());
+        bridge.tick_many(now, Some(FIRST), vec![(20, b), (11, a)], || panic!("existing slots"));
+        assert_eq!(bridge.slots[0].device.as_ref().unwrap().last, neutral());
+        assert_eq!(bridge.slots[1].device.as_ref().unwrap().last, b());
+        bridge.tick_many(now, Some(FIRST), vec![(11, neutral), (20, b)], || panic!("existing slots"));
+        bridge.tick_many(now, Some(FIRST), vec![(11, a), (20, b)], || panic!("existing slots"));
+        assert_eq!(bridge.slots[0].device.as_ref().unwrap().last, a());
+        assert_eq!(bridge.slots[1].device.as_ref().unwrap().last, b());
+        let parked = bridge.tick_many(now, None, vec![(11, a), (20, b)], || panic!("existing slots"));
+        assert_eq!(parked, vec![(11, [0; 4]), (20, [0; 4])]);
+        assert!(bridge.slots[..2].iter().all(|slot| slot.device.as_ref().unwrap().last == neutral()));
+        bridge.finish("game", now, false);
+        assert!(bridge.slots.iter().all(|slot| slot.device.is_none()));
+        assert_eq!(bridge.assignments, [None; MAX_PADS]);
+    }
+
+    #[test]
+    fn reserves_only_reported_free_capacity_and_retries_without_eviction() {
+        let now = Instant::now();
+        let mut bridge = Bridge::<TestPad>::default();
+        bridge.sessions.insert("game".into(), game(now, FIRST));
+        bridge.reserve(now, MAX_PADS, || 1);
+        assert!(bridge.slots[0].device.is_some());
+        assert!(bridge.slots[1..].iter().all(|slot| slot.device.is_none()));
+        bridge.reserve(now + Duration::from_millis(999), MAX_PADS, || panic!("backoff"));
+        bridge.reserve(now + Duration::from_secs(1), MAX_PADS, || 2);
+        assert_eq!(bridge.slots.iter().filter(|slot| slot.device.is_some()).count(), 3);
+        assert_eq!(bridge.slots[0].device.as_ref().unwrap().slot, 0);
+        assert!(bridge.slots[3].device.is_none());
+    }
+
+    #[test]
+    fn a_driver_failure_does_not_replace_the_other_players_device() {
+        let now = Instant::now();
+        let mut bridge = Bridge::<TestPad>::default();
+        bridge.sessions.insert("game".into(), game(now, FIRST));
+        let idle: fn() -> XboxInput = XboxInput::default;
+        let a: fn() -> XboxInput = pressed;
+        bridge.tick_many(now, Some(FIRST), vec![(1, idle), (2, idle)], || 2);
+        bridge.slots[0].device.as_mut().unwrap().failed = true;
+        bridge.slots[1].device.as_mut().unwrap().slot = 99;
+        bridge.tick_many(now, Some(FIRST), vec![(1, a), (2, a)], || panic!("existing slots"));
+        assert!(bridge.slots[0].device.is_none());
+        assert_eq!(bridge.slots[1].device.as_ref().unwrap().last, a());
+        bridge.tick_many(now + Duration::from_secs(1), Some(FIRST), vec![(1, a), (2, a)], || 1);
+        assert_eq!(bridge.slots[0].device.as_ref().unwrap().last, idle());
+        assert_eq!(bridge.slots[1].device.as_ref().unwrap().slot, 99);
+    }
 
     #[test]
     fn late_dualsense_reserves_only_an_empty_bus_and_releases_at_exit() {

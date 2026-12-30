@@ -1,7 +1,7 @@
 import { AsterLoader } from "./AsterLoader";
 import { formatCalendarDate } from "../clock";
 import { motion, useIsPresent } from "motion/react";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { chooseSuccessStoryProfile, successStoryGame, achievementLinks, GALAXY, setRetroGame } from "../achievementLinks";
 import { api, isTauri, toSrc } from "../api";
 import { isLocalArt, thumbSrc } from "../artLoader";
@@ -12,6 +12,7 @@ import { errorText, locale, t } from "../i18n";
 import { Layer, useInput } from "../input";
 import { openSignIn } from "../store";
 import { openAsterSettings } from "../settingsRoute";
+import { achievementCountPercent, hideAchievementName, REPORTED_COMPLETION_WINDOW_MS, reportedAchievementCompletion } from "../achievementProgress";
 import type { Achievement, Game } from "../types";
 import { useHints, type Hint } from "./Hints";
 
@@ -42,10 +43,12 @@ export function AchievementBadge({ a }: { a: Achievement }) {
  * Every achievement of a game with the player's progress, over the game page. The page loads
  * the list as it opens, so it's usually here before this is.
  */
-export function AchievementList({ game, list, error, catalogOnly = false, onChanged, onClose, onXboxSignIn, priority = Layer.overlay }: {
+export function AchievementList({ game, list, error, catalogOnly = false, personalReadAt, sourceNote, onChanged, onClose, onXboxSignIn, priority = Layer.overlay }: {
   game: Game; list: Achievement[] | null; error: string | null; onChanged: () => void; onClose: () => void;
   onXboxSignIn?: () => void;
   catalogOnly?: boolean;
+  personalReadAt?: number;
+  sourceNote?: string;
   priority?: number;
 }) {
   const present = useIsPresent();
@@ -141,8 +144,21 @@ export function AchievementList({ game, list, error, catalogOnly = false, onChan
   hints.push(["b", "Back"]);
   useHints(hints, priority, present && prompt === null);
 
-  const unlocked = list?.filter((a) => a.unlocked) ?? [];
-  const percent = count ? Math.round((100 * unlocked.length) / count) : (game.achievements?.percent ?? 0);
+  const unlocked = list?.filter((a) => a.unlocked === true) ?? [];
+  const percent = count ? achievementCountPercent(unlocked.length, count) ?? 0 : (game.achievements?.percent ?? 0);
+  // A read expires even if this screen remains open without other state changes.
+  const [completionClock, setCompletionClock] = useState(() => Date.now());
+  useEffect(() => {
+    const now = Date.now();
+    setCompletionClock(now);
+    if (personalReadAt === undefined || !Number.isFinite(personalReadAt) || personalReadAt > now) return;
+    const remaining = personalReadAt + REPORTED_COMPLETION_WINDOW_MS - now;
+    if (remaining <= 0) return;
+    const timer = window.setTimeout(() => setCompletionClock(Date.now()), remaining + 1);
+    return () => window.clearTimeout(timer);
+  }, [personalReadAt]);
+  const allReported = reportedAchievementCompletion(list, game.achievements, personalReadAt,
+    Math.max(completionClock, Date.now()), error, catalogOnly);
   const score = (items: Achievement[]) => items.reduce((sum, a) => sum + (a.gamerscore ?? 0), 0);
   const gamerscore = list?.some((a) => a.gamerscore) ? `${score(unlocked)} / ${score(list)} G` : null;
 
@@ -151,6 +167,7 @@ export function AchievementList({ game, list, error, catalogOnly = false, onChan
       <div className="ach-head">
         <div className="eyebrow">{t("Achievements")}</div>
         <h2 className="ach-title">{game.name}</h2>
+        {sourceNote && <p className="ach-note">{sourceNote}</p>}
         {nativeEmulator && <p className="ach-note">{t("Local achievements from {emulator}", { emulator: emulatorLabels[nativeEmulator] })}</p>}
         {imported && <p className="ach-note">{t("Achievements from the selected Playnite profile (SuccessStory)")}</p>}
         {catalogOnly && <p className="ach-note">{t("EGData public catalog · Personal progress unavailable")}</p>}
@@ -169,6 +186,7 @@ export function AchievementList({ game, list, error, catalogOnly = false, onChan
             {gamerscore && <span>{gamerscore}</span>}
           </div>
           <div className="ach-meter"><span style={{ width: `${percent}%` }} /></div>
+          {allReported && <p className="ach-note" role="status">{t("All reported achievements unlocked")}</p>}
         </>}
       </div>
       <div className="ach-list" ref={box}
@@ -184,8 +202,8 @@ export function AchievementList({ game, list, error, catalogOnly = false, onChan
             <div key={`${n}${a.name}`} className={`ach-row ${n === index ? "is-focused" : ""} ${a.unlocked || catalogOnly ? "" : "is-locked"}`} onClick={() => setIndex(n)}>
               <AchievementBadge a={a} />
               <div className="ach-text">
-                <div className="ach-name">{a.secret ? t("Secret achievement") : a.name}</div>
-                <div className="ach-desc">{a.secret && !catalogOnly ? t("Unlock it to see what it is.") : a.description}</div>
+                <div className="ach-name">{hideAchievementName(a, catalogOnly) ? t("Secret achievement") : a.name}</div>
+                <div className="ach-desc">{hideAchievementName(a, catalogOnly) && !catalogOnly ? t("Unlock it to see what it is.") : a.description}</div>
                 {!a.unlocked && a.progress && a.progress.target > 0 && (
                   <div className="ach-progress" role="progressbar" aria-label={t("Achievement progress")}
                     aria-valuemin={0} aria-valuemax={a.progress.target} aria-valuenow={a.progress.current}>

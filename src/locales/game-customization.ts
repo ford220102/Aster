@@ -484,6 +484,12 @@ const entries = [
   ["Get an API key","Ottieni una chiave API","Obtenir une clé API","API-Schlüssel anfordern","Obtener una clave API","Получить ключ API"],
   ["iiDB API key invalid","Chiave API iiDB non valida","Clé API iiDB invalide","Ungültiger iiDB-API-Schlüssel","Clave API de iiDB no válida","Недействительный ключ API iiDB"],
   ["iiDB request limit reached","Limite di richieste iiDB raggiunto","Limite de requêtes iiDB atteinte","iiDB-Anfragelimit erreicht","Límite de solicitudes de iiDB alcanzado","Достигнут лимит запросов iiDB"],
+  ["Game status", "Stato del gioco", "Statut du jeu", "Spielstatus", "Estado del juego", "Статус игры"],
+  ["Backlog", "Da giocare", "À jouer", "Noch zu spielen", "Pendientes", "В очереди"],
+  ["Completed","Completato","Terminé","Abgeschlossen","Completado","Завершено"],
+  ["Wishlist", "Lista desideri", "Liste de souhaits", "Wunschliste", "Lista de deseos", "Список желаемого"],
+  ["Add to wishlist", "Aggiungi alla lista desideri", "Ajouter à la liste de souhaits", "Zur Wunschliste hinzufügen", "Añadir a la lista de deseos", "Добавить в список желаемого"],
+  ["Remove from wishlist", "Rimuovi dalla lista desideri", "Retirer de la liste de souhaits", "Von der Wunschliste entfernen", "Quitar de la lista de deseos", "Удалить из списка желаемого"],
 ] as const;
 
 export const gameCustomizationStrings: Record<string, Catalog> = Object.fromEntries(

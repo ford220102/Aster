@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { stripTypeScriptTypes } from "node:module";
 import test from "node:test";
 import { HOME_BUTTONS, chordOwnsInput, homeButtonsDown, homeShortcutIndex } from "./homeShortcut.ts";
+import { createPadEcho } from "./padKeyEcho.ts";
 import { focusedLevel, horizontalRepeater } from "./rightStick.ts";
 import { holdResidual } from "./holdSpring.ts";
 import { runInNewContext } from "node:vm";
@@ -23,14 +24,14 @@ function controller(home = false) {
   const entry = { repeatPad: { current: (action) => !home || action !== "b" }, verticalStick: { current: (value) => stick.push(value) } };
   const api = runInNewContext(script + "\nbindInputWindow(window); ({ poll, setNativeNavigation, setBackgroundInput, configureHomeShortcut, hold: () => homeHold, way: (go) => { homeWay = go; } })", {
     holdResidual, textEntryActive: () => false, focusedEditableField: () => false, topPriority: () => priority,
-    HOME_BUTTONS, chordOwnsInput, homeButtonsDown, homeShortcutIndex,
+    createPadEcho, HOME_BUTTONS, chordOwnsInput, homeButtonsDown, homeShortcutIndex,
     window, document, focusedLevel, horizontalRepeater, entries: [entry], leadEntry: () => entry, performance: { now: () => time },
     dispatch: (action, repeat, _, phase) => { events.push([action, repeat, phase]); return entry; },
     console: { error(error) { throw error; } }, padProfile: {}, padOwnership: {}, nativeState: null,
     setDevice() {}, claimPad() {}, updatePadOwnership() {}, browserPadProfile() {},
     lastPadPress: 0, lastKeyboardOrPointerAt: 0, recentNativeInput: null, recentBrowserInput: null,
     deferredBrowserInput: null, browserClaim: null, onKey() {}, onMouseSide() {}, markActivity() {},
-    installMouseIdle() {}, lastInput: 0,
+    installMouseIdle() {}, dropSteamMouse() {}, lastInput: 0,
   });
   if (home) api.way(() => homes.push(time));
   return {

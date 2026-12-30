@@ -351,5 +351,10 @@ def run(args, environ=os.environ, invoke=subprocess.run, diagnose=with_loader_sn
 
 
 if __name__ == "__main__":
+    # Qualify the actual linked image, not merely the checked-in XML.
+    from manifest_gate import verify_exe
+    exe = checked_target(sys.argv[1:], os.environ)
+    verify_exe(exe)
+    print("ASTER_EMBEDDED_MANIFEST_PASS " + json.dumps({"exe": str(exe), "common_controls": "6.0.0.0"}), flush=True)
     # Windows accepts a signed int as the process exit status modulo 2**32.
     raise SystemExit(run(sys.argv[1:]))

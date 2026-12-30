@@ -42,13 +42,14 @@ import { NewsBoard } from "./NewsBoard";
 import { NoticeIcon, NotificationHistory } from "./NotificationHistory";
 import { NewsReader } from "./NewsReader";
 import { LosslessPreview, LosslessWidget, QuickSettingsPreview, QuickSettingsWidget, type QuickDevice, type QuickPage } from "./QuickSettingsControls";
+import { OpenSensePreview, OpenSenseWidget } from "./OpenSenseWidget";
 import { carouselMotion, useCarousel } from "./ControlCenterCarousel";
 import { headlineKey, prepareHeadline, readyHeadline, watchHeadline } from "./newsPreviewPictures";
 import "./control-center-previews.css";
 import "./discord-call-preview.css";
 
 export const WIDGET_TITLES: Record<WidgetId, string> = {
-  activity: "Your game", weather: "Weather", news: "News", music: "Music", audio: "Quick settings", apps: "Apps", notifications: "Notifications", discord: "Discord", steamFriends: "Steam Friends", lossless: "Lossless Scaling",
+  activity: "Your game", weather: "Weather", news: "News", music: "Music", audio: "Quick settings", apps: "Apps", notifications: "Notifications", discord: "Discord", steamFriends: "Steam Friends", lossless: "Lossless Scaling", opensense: "OpenSense",
 };
 
 export const CENTER_PRIORITY = Layer.update + 10;
@@ -152,6 +153,7 @@ export function WidgetPageContent({ id, back, leave, device, quickPage, article,
     case "music": return <ControlCenterMusic back={back} leave={leave} active priority={CENTER_PRIORITY + 1} />;
     case "audio": return <QuickSettingsWidget back={back} device={device} openApp={(app) => openWidgetApp(app, appRunning(app), leave)} initialPage={quickPage} priority={CENTER_PRIORITY + 1} />;
     case "lossless": return <LosslessWidget back={back} priority={CENTER_PRIORITY + 1} />;
+    case "opensense": return <OpenSenseWidget back={back} priority={CENTER_PRIORITY + 1} />;
     case "apps": return <AppsWidget back={back} leave={leave} />;
   }
 }
@@ -186,6 +188,7 @@ export function WidgetPreview({ id, active, inside, onPaged, leave, expand, open
     case "discord": return <DiscordPreview active={active} leave={leave} expand={expand} />;
     case "audio": return <QuickSettingsPreview active={active} device={device} openPage={openQuickPage} openApp={(app) => openWidgetApp(app, appRunning(app), leave)} priority={CENTER_PRIORITY + 1} />;
     case "lossless": return <LosslessPreview active={active} priority={CENTER_PRIORITY + 1} />;
+    case "opensense": return <OpenSensePreview />;
     case "apps": return <AppsPreview leave={leave} />;
   }
 }

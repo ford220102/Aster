@@ -17,6 +17,7 @@ import type { LyricsTrack } from "../lyrics";
 import { coverOptions, layoutOptions, readNowPlayingOptions, saveNowPlayingOptions } from "./NowPlayingPreferences";
 import { NowPlayingVisuals, stageEffects, type VisualLevels } from "./NowPlayingVisuals";
 import { useClock } from "./TopBar";
+import { timelineJump, timelineSeek, timelineTime, type PlaybackTimeline } from "../playbackTimeline";
 import { timeText } from "../clock";
 import { WeatherMark } from "./WeatherMark";
 import "./now-playing-stage.css";
@@ -35,6 +36,9 @@ type Props = {
   active?: boolean;
   /** What the lyrics view needs: the track to look up and the playback clock. */
   lyrics?: { track?: LyricsTrack; readPosition: (() => number) | null };
+  /** Provider-reported position; seek is exposed only for the local audio player. */
+  timeline?: PlaybackTimeline | null;
+  onSeek?: (seconds: number) => void;
 };
 
 const priority = Layer.update + 20;
@@ -83,7 +87,7 @@ function WeatherSummary() {
 }
 
 export function NowPlayingStage({
-  title, artist, album, cover, playing, onToggle, onPrevious, onNext, onClose, readLevels, active = true, lyrics,
+  title, artist, album, cover, playing, onToggle, onPrevious, onNext, onClose, readLevels, active = true, lyrics, timeline, onSeek,
 }: Props) {
   const [options, setOptions] = useState(readNowPlayingOptions);
   // The last effect, layout and cover size picked here are the ones the stage opens with next time.
@@ -96,6 +100,8 @@ export function NowPlayingStage({
   const [artTint, setArtTint] = useState<{ cover: string; color: string | null }>();
   const [controlsShown, setControlsShown] = useState(true);
   const [focused, setFocused] = useState(1);
+  const [seekFocused, setSeekFocused] = useState(false);
+  const seekBar = useRef<HTMLInputElement>(null);
   const [effectLabel, setEffectLabel] = useState("");
   const controlsTimer = useRef(0);
   const effectTimer = useRef(0);
@@ -119,6 +125,8 @@ export function NowPlayingStage({
   const statusCentered = options.layout === "clockOnly";
   const statusVisible = !showLyrics && (options.layout === "standard" || statusCentered);
   const showControls = active && controlsShown && mediaVisible && options.controls;
+  const canSeek = !!(timeline?.seekable && onSeek);
+  useEffect(() => { setSeekFocused(false); }, [timeline?.key, canSeek, mediaVisible, options.controls]);
   // Lyrics: the transport opens left of the cover with left/right and closes after the same idle time.
   const lyricsControls = active && controlsShown && showLyrics && options.controls;
   const [lyricsStatus, setLyricsStatus] = useState(() => { try { return localStorage.getItem("aster.lyricsStatus") !== "0"; } catch { return true; } });
@@ -155,9 +163,10 @@ export function NowPlayingStage({
     setControlsShown(true);
     window.clearTimeout(controlsTimer.current);
     controlsTimer.current = window.setTimeout(() => {
-      if (buttons.current.some((button) => button === document.activeElement)) {
+      if (seekBar.current === document.activeElement || buttons.current.some((button) => button === document.activeElement)) {
         (document.activeElement as HTMLElement)?.blur();
       }
+      setSeekFocused(false);
       setControlsShown(false);
     }, CONTROLS_IDLE);
   }, []);
@@ -196,6 +205,7 @@ export function NowPlayingStage({
     switch (action) {
       case "b": return onClose();
       case "a":
+        if (showControls && seekFocused && canSeek) return "silent";
         if (title) return (showControls || lyricsControls ? moves[focused] : onToggle)();
         return "edge";
       case "lb":
@@ -206,13 +216,22 @@ export function NowPlayingStage({
       case "down":
         // The particle camera turns only with the right stick (nowPlayingVisualInput).
         if (showLyrics) return lyricsScroll.current?.(action === "up" ? -1 : 1);
-        return "silent";
+        if (!canSeek || !mediaVisible || !options.controls) return "silent";
+        wakeControls();
+        if (action === "up") { setSeekFocused(true); return; }
+        if (seekFocused) { setSeekFocused(false); return; }
+        return "edge";
       case "left":
       case "right": {
         if (!options.controls || !(mediaVisible || showLyrics)) return "silent";
         const open = showControls || lyricsControls;
         wakeControls();
-        if (!open) return setFocused(1);
+        if (!open) { setSeekFocused(false); return setFocused(1); }
+        if (showControls && seekFocused && canSeek) {
+          const next = timelineJump(timeline, action === "left" ? -1 : 1);
+          if (next !== null) onSeek?.(next);
+          return;
+        }
         const next = focused + (action === "left" ? -1 : 1);
         return next < 0 || next >= transport.length ? "edge" : setFocused(next);
       }
@@ -228,18 +247,19 @@ export function NowPlayingStage({
   useInput(handle, priority, active && !covered);
   // X and Y change what the page shows; over the lyrics X shows or hides the clock and Y does nothing.
   const hints: Hint[] = [
-    [["lb", "rb"], "Change effect"], [["lt", "rt"], "Change track"], ["a", "Select"],
+    [["lb", "rb"], "Change effect"], [["lt", "rt"], "Change track"], ...(!seekFocused ? [["a", "Select"] as Hint] : []),
     ...(showLyrics ? [["x", "Clock"] as Hint] : [["x", "Layout"] as Hint, ["y", "Cover"] as Hint]),
+    ...(showControls && canSeek ? [["dpad", "Seek", true] as Hint] : []),
     ["b", "Back"],
   ];
 
   const transportButtons = <div className="np-stage-transport">
     {transport.map((button, index) => <button key={button} ref={(node) => { buttons.current[index] = node; }}
-      className={focused === index && (showControls || lyricsControls) ? "is-focused" : ""}
+      className={!seekFocused && focused === index && (showControls || lyricsControls) ? "is-focused" : ""}
       type="button" data-transport={button} disabled={!title} aria-label={t(actionLabels[index])}
-      onFocus={() => { setFocused(index); wakeControls(); }}
-      onPointerMove={(event) => { if (event.pointerType === "mouse" && (event.movementX || event.movementY)) { setFocused(index); wakeControls(); } }}
-      onClick={() => { setFocused(index); wakeControls(); moves[index](); }}>
+      onFocus={() => { setSeekFocused(false); setFocused(index); wakeControls(); }}
+      onPointerMove={(event) => { if (event.pointerType === "mouse" && (event.movementX || event.movementY)) { setSeekFocused(false); setFocused(index); wakeControls(); } }}
+      onClick={() => { setSeekFocused(false); setFocused(index); wakeControls(); moves[index](); }}>
       <MusicTransportIcon name={button === "play" && playing ? "pause" : button} />
     </button>)}
   </div>;
@@ -303,6 +323,17 @@ export function NowPlayingStage({
           {options.controls && <div className="np-stage-controls" data-shown={showControls} inert={!showControls}
             aria-hidden={!showControls}>
             <div className="np-stage-controls-clip">
+              {timeline && <div className="np-stage-timeline">
+                {canSeek ? <input ref={seekBar} type="range" min={0} max={timeline.duration} step="any"
+                  className={seekFocused ? "is-focused" : ""} value={timeline.position}
+                  aria-label={t("Seek")} aria-valuetext={`${timelineTime(timeline.position)} / ${timelineTime(timeline.duration)}`}
+                  onFocus={() => { setSeekFocused(true); wakeControls(); }}
+                  onChange={(event) => {
+                    const target = timelineSeek(timeline, Number(event.currentTarget.value));
+                    if (target !== null) { wakeControls(); onSeek?.(target); }
+                  }} /> : <progress value={timeline.position} max={timeline.duration} aria-label={t("Playback position")} />}
+                <div className="np-stage-times"><span>{timelineTime(timeline.position)}</span><span>{timelineTime(timeline.duration)}</span></div>
+              </div>}
               {transportButtons}
             </div>
           </div>}

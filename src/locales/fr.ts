@@ -1044,4 +1044,6 @@ export const fr: Catalog = {
   "OK": "OK",
   "Show controller shortcuts": "Afficher les raccourcis de la manette",
   "See again what the controller does everywhere, in games too: the Control Center, the window dashboard, the volume, the mouse and keyboard.": "Revoyez ce que fait la manette partout, même dans les jeux : Centre de contrôle, Gestion des fenêtres, volume, souris et clavier.",
+  "All reported achievements unlocked": "Tous les succès recensés sont débloqués",
+  "Playback position": "Position de lecture",
 };

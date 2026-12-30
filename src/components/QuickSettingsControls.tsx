@@ -38,7 +38,7 @@ type Level = Base & { kind: "level"; value: number; scale?: RadeonScale; set: (v
 type Toggle = Base & { kind: "toggle"; checked: boolean; run: () => void };
 type Action = Base & { kind: "action"; run: () => void };
 type Choice = Base & { kind: "choice"; onOpen?: () => void; value: string; options: readonly PreferenceOption[]; select: (id: string) => void };
-type Control = Level | Toggle | Action | Choice;
+export type Control = Level | Toggle | Action | Choice;
 type Group = "display" | "sound" | "performance" | "amd" | "nvidia";
 export type QuickPage = "speakers" | "system";
 export type QuickDevice = {
@@ -220,7 +220,7 @@ function SystemGlance() {
   </span>;
 }
 
-function useQuickChoice(controls: Control[], root: RefObject<HTMLDivElement | null>, priority: number, active: boolean) {
+export function useQuickChoice(controls: Control[], root: RefObject<HTMLDivElement | null>, priority: number, active: boolean) {
   const [id, setId] = useState<string>();
   const [optionFocus, setOptionFocus] = useState("");
   const selection = controls.find((control): control is Choice => control.kind === "choice" && control.id === id);
@@ -262,12 +262,12 @@ function useQuickChoice(controls: Control[], root: RefObject<HTMLDivElement | nu
 function QuickLabel({ id, label, icon }: Pick<Control, "id" | "label" | "icon">) {
   const fallback = <AsterIcon name={icon} />;
   return <>
-    {isPowerControl(id) || isHandheldControl(id) || id.startsWith("lossless:") ? <SettingsShortcutIcon id={id} fallback={fallback} /> : fallback}
+    {isPowerControl(id) || isHandheldControl(id) || id.startsWith("lossless:") || id.startsWith("opensense:") ? <SettingsShortcutIcon id={id} fallback={fallback} /> : fallback}
     <strong><ScrollingText text={label} /></strong>
   </>;
 }
 
-function Tile({ control, focused, editing, pinned, dashboard, onFocus, activate, onSliderFocus, choices }: {
+export function Tile({ control, focused, editing, pinned, dashboard, onFocus, activate, onSliderFocus, choices }: {
   control: Control;
   focused?: boolean;
   editing?: boolean;

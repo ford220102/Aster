@@ -221,6 +221,7 @@ mod emulator_maintenance;
 mod emulator_portable;
 mod xenia_game_improvements;
 mod achievement_events;
+mod aw_next;
 mod steam_local_stats;
 mod app_hints;
 mod notice_overlay;
@@ -274,6 +275,7 @@ mod handheld_lenovo;
 #[cfg(windows)]
 mod wmi;
 mod lossless_scaling;
+mod opensense;
 mod optiscaler;
 #[cfg(windows)]
 mod in_game;
@@ -4112,6 +4114,7 @@ pub fn run() {
             window_dashboard::dashboard_windows,
             window_dashboard::dashboard_window_icon,
             window_dashboard::dashboard_action,
+            window_dashboard::dashboard_audio_level,
             window_dashboard::dashboard_release,
             window_previews::dashboard_previews,
             window_previews::dashboard_preview_expand,
@@ -4304,6 +4307,7 @@ pub fn run() {
             site_viewer::set_youtube_site_visible,
             site_viewer::youtube_site_action,
             get_achievements,
+            aw_next::read_aw_next_local_game,
             get_cached_achievements,
             get_epic_achievement_catalog,
             playnite_catalog::choose_success_story_profile,
@@ -4527,6 +4531,8 @@ pub fn run() {
             amd_controls::amd_controls_status,
             amd_controls::amd_controls_set,
             nvidia_controls::nvidia_controls_status,
+            opensense::opensense_status,
+            opensense::opensense_set,
             lossless_scaling::lossless_scaling_status,
             lossless_scaling::lossless_scaling_scale,
             lossless_scaling::lossless_scaling_set,

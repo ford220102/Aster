@@ -1038,4 +1038,6 @@ export const it: Catalog = {
   "OK": "OK",
   "Show controller shortcuts": "Mostra le scorciatoie del controller",
   "See again what the controller does everywhere, in games too: the Control Center, the window dashboard, the volume, the mouse and keyboard.": "Rivedi cosa fa il controller ovunque, anche dentro i giochi: Centro di controllo, Gestione finestre, volume, mouse e tastiera.",
+  "All reported achievements unlocked": "Tutti gli obiettivi rilevati sono sbloccati",
+  "Playback position": "Posizione di riproduzione",
 };

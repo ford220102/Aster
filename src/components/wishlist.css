@@ -1,0 +1,15 @@
+.library-wishlist {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+  gap: 1rem;
+  padding: 1rem 0 2rem;
+  max-width: 62rem;
+}
+.library-wishlist-search { display: flex; align-items: center; gap: .8rem; }
+.library-wishlist-search .prompt-input { flex: 1; min-width: 0; }
+.library-wishlist-scroll { flex: 1; min-height: 0; }
+.library-wishlist-rows { display: flex; flex-direction: column; gap: .5rem; }
+.library-wishlist-rows h2 { margin: 1.5rem 0 .4rem; font-size: 1.3rem; }
+.library-wishlist-rows .setting-text { min-width: 0; text-align: left; }

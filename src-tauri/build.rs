@@ -12,7 +12,18 @@ fn main() {
     // Tauri's own manifest plus Windows 10 and 11: without that line Windows tells every library in this process
     // that it runs on Windows 8, and Lossless Scaling then captures nothing (black screen, 27 Dec).
     println!("cargo:rerun-if-changed=aster.exe.manifest");
-    let windows = tauri_build::WindowsAttributes::new().app_manifest(include_str!("aster.exe.manifest"));
+    println!("cargo:rerun-if-changed=aster-manifest.rc");
+    // Tauri 2.7.4 uses embed-resource::compile(), which links resources to
+    // Cargo binary targets only. Unit-test EXEs consequently load Common
+    // Controls v5 and fail to import TaskDialogIndirect before the harness.
+    // Compile the identical manifest once for every linkable target. Leave
+    // Tauri responsible for icon/version resources, without a second manifest.
+    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
+        embed_resource::compile_for_everything("aster-manifest.rc", embed_resource::NONE)
+            .manifest_required()
+            .expect("Aster Common Controls v6 manifest is required");
+    }
+    let windows = tauri_build::WindowsAttributes::new_without_app_manifest();
     if let Err(error) = tauri_build::try_build(tauri_build::Attributes::new().windows_attributes(windows)) {
         println!("{error:#}");
         std::process::exit(1);

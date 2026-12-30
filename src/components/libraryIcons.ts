@@ -9,5 +9,10 @@ export const libraryIcons: Partial<Record<string, ShortcutIcon>> = {
   // Tabler «Device Floppy (Outline)» (Andrea changed it the same day from Brand Apple Arcade).
   "emulation:fav": ["Star (Filled)",1,[["M8.243 7.34l-6.38 .925l-.113 .023a1 1 0 0 0 -.44 1.684l4.622 4.499l-1.09 6.355l-.013 .11a1 1 0 0 0 1.464 .944l5.706 -3l5.693 3l.1 .046a1 1 0 0 0 1.352 -1.1l-1.091 -6.355l4.624 -4.5l.078 -.085a1 1 0 0 0 -.633 -1.62l-6.38 -.926l-2.852 -5.78a1 1 0 0 0 -1.794 0l-2.853 5.78z"]]],
   "emulation:all": ["Device Floppy (Outline)",0,[["M6 4h10l4 4v10a2 2 0 0 1 -2 2h-12a2 2 0 0 1 -2 -2v-12a2 2 0 0 1 2 -2"],["M10 14a2 2 0 1 0 4 0a2 2 0 1 0 -4 0"],["M14 4l0 4l-6 0l0 -4"]]],
+  "progress:playing": ["Player Play (Outline)",0,[["M7 4v16l13 -8l-13 -8"]]],
+  "progress:paused": ["Player Pause (Outline)",0,[["M6 6a1 1 0 0 1 1 -1h2a1 1 0 0 1 1 1v12a1 1 0 0 1 -1 1h-2a1 1 0 0 1 -1 -1l0 -12"],["M14 6a1 1 0 0 1 1 -1h2a1 1 0 0 1 1 1v12a1 1 0 0 1 -1 1h-2a1 1 0 0 1 -1 -1l0 -12"]]],
+  "progress:backlog": ["List Check (Outline)",0,[["M3.5 5.5l1.5 1.5l2.5 -2.5"],["M3.5 11.5l1.5 1.5l2.5 -2.5"],["M3.5 17.5l1.5 1.5l2.5 -2.5"],["M11 6l9 0"],["M11 12l9 0"],["M11 18l9 0"]]],
+  "progress:completed": ["Circle Check (Outline)",0,[["M3 12a9 9 0 1 0 18 0a9 9 0 1 0 -18 0"],["M9 12l2 2l4 -4"]]],
+  wishlist: ["Heart (Outline)",0,[["M19.5 12.572l-7.5 7.428l-7.5 -7.428a5 5 0 1 1 7.5 -6.566a5 5 0 1 1 7.5 6.572"]]],
   custom: ["Archive (Filled)",1,[["M2 5a2 2 0 0 1 2 -2h16a2 2 0 0 1 2 2a2 2 0 0 1 -2 2h-16a2 2 0 0 1 -2 -2z"],["M19 9c.513 0 .936 .463 .993 1.06l.007 .14v7.2c0 1.917 -1.249 3.484 -2.824 3.594l-.176 .006h-10c-1.598 0 -2.904 -1.499 -2.995 -3.388l-.005 -.212v-7.2c0 -.663 .448 -1.2 1 -1.2h14zm-5 2h-4l-.117 .007a1 1 0 0 0 0 1.986l.117 .007h4l.117 -.007a1 1 0 0 0 0 -1.986l-.117 -.007z"]]],
 };

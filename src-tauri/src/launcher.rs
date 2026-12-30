@@ -904,8 +904,9 @@ pub fn launch(app: &AppHandle, game: &Game, curtain_hold_ms: Option<u64>,
             .and_then(|prefs| prefs.get("gameDualSenseAsXbox")).and_then(|games| games.get(&game.id))
             .and_then(serde_json::Value::as_bool);
         // Steam handles its own controller. Outside Steam we can reuse the Xbox
-        // bridge, if already available, without installing a device or a driver.
-        let steam_controller = crate::guide::steam_controller_connected()
+        // bridge, if already available, without installing a device or a driver. With Steam
+        // running that Xbox pad would sit idle: over a game the controller is left to Steam.
+        let steam_controller = crate::guide::steam_controller_connected() && !crate::guide::steam_manages_pad()
             && !game.source.eq_ignore_ascii_case("steam") && !crate::guide::physical_dualsense_connected();
         let bridged = steam_controller || crate::guide::xbox_bridge_pad_connected();
         // The player's own choice first; without one, a DualSense the game can't read becomes an Xbox pad.
@@ -915,7 +916,7 @@ pub fn launch(app: &AppHandle, game: &Game, curtain_hold_ms: Option<u64>,
         if automatic { crate::log::info(&format!("input/dualsense-as-xbox game={} automatic={wanted}", game.id)); }
         if let Some(guard) = curtain.as_ref().filter(|_| steam_controller || wanted) {
             crate::xbox360_pad::choose(app, &game.id);
-            crate::dualsense_xbox::prepare(&game.id, requested_at, bridged,
+            crate::dualsense_xbox::prepare(app, &game.id, requested_at, bridged,
                 std::sync::Arc::downgrade(&guard.pad_lifetime));
         }
     }

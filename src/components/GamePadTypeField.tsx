@@ -9,23 +9,24 @@ import { useHints } from "./Hints";
 import { PreferenceDropdown } from "./PreferenceDropdown";
 import { Xbox360Icon, XboxOneIcon } from "./Xbox360PadIcon";
 
-export type XboxPadType = "xboxone" | "xbox360";
+import { resolvePadType, type XboxPadType, type XboxPadChoice } from "../padType";
+export type { XboxPadType, XboxPadChoice } from "../padType";
 
 /**
  * «Controller type» among a game's Properties, under «Use controller as Xbox One controller» while that is on:
  * the dropdown Settings uses, full width like the fields beside it.
  */
-export function GamePadTypeField({ type, selected, open, onOpen, onClose, onSelect, onChoose }: {
-  type: XboxPadType; selected: boolean; open: boolean;
-  onOpen: () => void; onClose: () => void; onSelect: () => void; onChoose: (type: XboxPadType) => void;
+export function GamePadTypeField({ type, fallback, selected, open, onOpen, onClose, onSelect, onChoose }: {
+  type: XboxPadChoice; fallback: XboxPadType; selected: boolean; open: boolean;
+  onOpen: () => void; onClose: () => void; onSelect: () => void; onChoose: (type: XboxPadChoice) => void;
 }) {
   const [focus, setFocus] = useState<string>(type);
   // With the pad the page opens it, not show(): either way it opens on the choice in use, not on the last one looked at.
   useLayoutEffect(() => { if (open) setFocus(type); }, [open]);
-  const options = [{ id: "xboxone", label: t("Xbox One") }, { id: "xbox360", label: t("Xbox 360") }];
+  const options = [{ id: "default", label: t("Default") + " (" + t(fallback === "xbox360" ? "Xbox 360" : "Xbox One") + ")" }, { id: "xboxone", label: t("Xbox One") }, { id: "xbox360", label: t("Xbox 360") }];
   const choose = (id: string) => {
     onClose();
-    if (id !== type) onChoose(id === "xbox360" ? "xbox360" : "xboxone");
+    if (id !== type) onChoose(id === "xbox360" || id === "xboxone" ? id : "default");
   };
   const show = () => {
     onSelect();
@@ -43,7 +44,7 @@ export function GamePadTypeField({ type, selected, open, onOpen, onClose, onSele
   }, Layer.modal, open);
   useHints([["a", "Select"], ["b", "Back"]], Layer.modal, open);
   return <div className="game-launch-options-control" data-game-menu-action="property-pad-type">
-    <PreferenceDropdown id="property-pad-type" label={t("Controller type")} leading={type === "xbox360" ? <Xbox360Icon /> : <XboxOneIcon />}
+    <PreferenceDropdown id="property-pad-type" label={t("Controller type")} leading={resolvePadType(type, fallback) === "xbox360" ? <Xbox360Icon /> : <XboxOneIcon />}
       selected={type} options={options} open={open} focused={selected} optionFocus={focus}
       onOpen={() => open ? onClose() : show()} onFocus={onSelect} onFocusOption={setFocus} onSelect={choose} onDismiss={onClose} />
   </div>;

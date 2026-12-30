@@ -253,22 +253,30 @@
   const KIND = { 0: "text", 5: "announcement", 15: "forum", 16: "media", 2: "voice", 13: "stage" };
   const byPosition = (a, b) => (a.position ?? 0) - (b.position ?? 0) || (BigInt(a.id) < BigInt(b.id) ? -1 : 1);
   function voiceUsers(guild, channel, states = store("VoiceStateStore")) {
-    let list = call(states, "getVoiceStatesForChannel", channel);
-    const values = rows => typeof rows?.values === "function" ? [...rows.values()] : Object.values(rows || {});
-    if (list && !Array.isArray(list)) list = values(list);
-    if (!list?.length) {
-      const all = call(states, "getVoiceStates", guild);
-      list = values(all).filter(state => (state?.channelId ?? state?.channel_id) === channel);
+    // Keep collection keys: some store shapes key the state by user ID rather
+    // than repeating it inside the record. A guild-wide read is never assumed
+    // to belong to the requested channel, and an explicit null means left.
+    function rows(collection, scoped) {
+      const entries = Array.isArray(collection) ? collection.map(state => [undefined, state])
+        : typeof collection?.entries === "function" ? [...collection.entries()] : Object.entries(collection || {});
+      const seen = new Set(), result = [];
+      for (const [key, state] of entries) {
+        if (!state || typeof state !== "object") continue;
+        const keyedId = typeof key === "string" && SNOWFLAKE.test(key) ? key : undefined;
+        const id = state.userId ?? state.user_id ?? state.member?.user?.id ?? keyedId;
+        if (typeof id !== "string" || !SNOWFLAKE.test(id) || seen.has(id) || (keyedId && keyedId !== id)) continue;
+        const room = state.channelId !== undefined ? state.channelId : state.channel_id;
+        if (room !== channel && !(scoped && room === undefined)) continue;
+        seen.add(id);
+        result.push({ id, state });
+        if (result.length === 50) break;
+      }
+      return result;
     }
+    let list = rows(call(states, "getVoiceStatesForChannel", channel), true);
+    if (!list.length) list = rows(call(states, "getVoiceStates", guild), false);
     const speaking = store("SpeakingStore");
-    const seen = new Set();
-    return list.filter(state => {
-      const id = state?.userId ?? state?.user_id;
-      if (!SNOWFLAKE.test(id) || seen.has(id) || (state.channelId ?? state.channel_id ?? channel) !== channel) return false;
-      seen.add(id);
-      return true;
-    }).slice(0, 50).map(state => {
-      const id = state.userId ?? state.user_id;
+    return list.map(({ id, state }) => {
       const user = userById(id) || state.member?.user || { id };
       return { id, name: nameOf(user, guild) || id, avatar: avatarOf(user, 48),
         muted: !!(state.selfMute ?? state.self_mute) || !!state.mute || undefined, deafened: !!(state.selfDeaf ?? state.self_deaf) || !!state.deaf || undefined,

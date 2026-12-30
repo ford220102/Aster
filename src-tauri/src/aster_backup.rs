@@ -42,7 +42,7 @@ const SIMPLE_PREFS: &[&str] = &[
     "cinemaDownloadSort", "cinemaLibraryType", "cinemaLibrarySort", "cinemaTorrentProfile",
     "gameThemeAppMix", "gameThemeNormalize", "musicAppMix", "musicMixChannels", "speakerTestLayout", "speakerTestSound", "speakerTestVolume",
     // Andrea, 22 Dec: «chi esegue il backup … ha tutto quello di cui avrebbe bisogno?». The choices added since.
-    "dimUninstalled", "emulationCoverShape", "outputMainInGaming", "setupPad", "homeShortcut", "interfaceSoundsVolume",
+    "virtualLeftDeadZone", "virtualRightDeadZone", "defaultXboxPadType", "dimUninstalled", "emulationCoverShape", "outputMainInGaming", "setupPad", "homeShortcut", "interfaceSoundsVolume",
     "ambientKids", "cinemaEngine", "cinemaSeekSeconds", "cinemaShoulderSeekSeconds", "cinemaVideoFullscreen", "compactTabs",
     "gameThemeInHome", "gameThemeVolume", "launchSoundbiteVolume", "padHaptics", "youtubeDefaultArt",
     "gamingLockOnExit", "keyboardLayout", "readNoticesAloud", "musicAutoStage", "performanceOverlay", "performanceOverlayStyle", "performanceOverlayBackground", "performanceOverlayColor",
@@ -264,6 +264,33 @@ fn preferences(value: &Value, path: &mut impl FnMut(&str, bool) -> Option<String
     if let Some(captions) = value.get("cinemaCaptions") {
         insert_map(&mut result, "cinemaCaptions", fields(captions,
             &["size", "background", "color", "edge", "font", "position", "language", "audio", "automatic", "automaticMode", "delay"]));
+    }
+    if let Some(wishes) = value.get("wishlist") {
+        // Public catalog metadata only; no launch targets, account information or arbitrary paths.
+        let mut valid = Map::new();
+        for (id, wish) in entries(wishes) {
+            let Some(number) = id.strip_prefix("igdb:").filter(|number| !number.starts_with('0') &&
+                number.len() <= 15 && number.bytes().all(|byte| byte.is_ascii_digit())) else { continue };
+            if number.is_empty() || wish.get("id").and_then(Value::as_str) != Some(id.as_str()) { continue; }
+            let Some(title) = wish.get("title").and_then(Value::as_str).filter(|title|
+                !title.is_empty() && title.trim() == *title && title.chars().count() <= 180 && plain_text(title) && !title.contains("://")) else { continue };
+            let mut item = Map::new();
+            item.insert("id".into(), id.as_str().into());
+            item.insert("title".into(), title.into());
+            if let Some(year) = wish.get("year").and_then(Value::as_u64).filter(|year| (1970..=2100).contains(year)) {
+                item.insert("year".into(), year.into());
+            }
+            valid.insert(id.clone(), Value::Object(item));
+        }
+        insert_map(&mut result, "wishlist", valid);
+    }
+    if let Some(progress) = value.get("gameProgress") {
+        // Only explicit recognized statuses; unknown values are never merged into a restore.
+        let games = entries(progress).filter(|(id, status)| id.len() <= 512
+            && !matches!(id.as_str(), "__proto__" | "constructor" | "prototype")
+            && matches!(status.as_str(), Some("playing" | "paused" | "backlog" | "completed")))
+            .map(|(id, status)| (id.clone(), status.clone())).collect();
+        insert_map(&mut result, "gameProgress", games);
     }
     if let Some(views) = value.get("libraryViews") {
         // How each Library collection is sorted and filtered: a sort id and on/off switches.
@@ -746,6 +773,42 @@ mod tests {
     }
 
     struct Fixture(PathBuf);
+
+    #[test]
+    fn wishlist_keeps_only_public_igdb_metadata_without_launch_or_account_data() {
+        let saved = json!({"wishlist": {
+            "igdb:12": {"id": "igdb:12", "title": "Game", "year": 2020, "launch": "C:\\unsafe.exe", "password": "no"},
+            "igdb:13": {"id": "igdb:99", "title": "Mismatch"},
+            "igdb:14": {"id": "igdb:14", "title": "", "year": 2020},
+            "steam:1": {"id": "steam:1", "title": "Not public metadata"},
+            "igdb:01": {"id": "igdb:01", "title": "Invalid ID"},
+            "igdb:15": {"id": "igdb:15", "title": "Fate/stay night"},
+            "igdb:16": {"id": "igdb:16", "title": "file:///private.txt"},
+        }});
+        let prefs = preferences(&saved, &mut |_, _| None);
+        let mut current = json!({"wishlist": {"igdb:99": {"id": "igdb:99", "title": "Other"}}})
+            .as_object().unwrap().clone();
+        merge_map(&mut current, prefs);
+        assert_eq!(current["wishlist"], json!({
+            "igdb:12": {"id": "igdb:12", "title": "Game", "year": 2020},
+            "igdb:99": {"id": "igdb:99", "title": "Other"},
+            "igdb:15": {"id": "igdb:15", "title": "Fate/stay night"},
+        }));
+    }
+
+    #[test]
+    fn game_progress_restores_only_known_statuses_and_keeps_other_games() {
+        let saved = json!({"gameProgress": {"steam:1": "playing", "custom:2": "paused",
+            "xbox:3": "backlog", "gog:4": "completed", "unknown": "automatic", "bad": ["playing"],
+            "__proto__": "playing", "constructor": "paused"}});
+        let prefs = preferences(&saved, &mut |_, _| None);
+        let mut current = json!({"gameProgress": {"epic:old": "paused", "steam:1": "completed"}, "other": true})
+            .as_object().unwrap().clone();
+        merge_map(&mut current, prefs);
+        assert_eq!(current["gameProgress"], json!({"epic:old": "paused", "steam:1": "playing",
+            "custom:2": "paused", "xbox:3": "backlog", "gog:4": "completed"}));
+        assert_eq!(current["other"], true);
+    }
 
     #[test]
     fn library_views_keep_their_sort_and_switches_only() {

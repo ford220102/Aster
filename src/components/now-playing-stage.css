@@ -121,6 +121,19 @@
   pointer-events: auto;
 }
 .np-stage-controls-clip { min-height: 0; overflow: hidden; }
+/* Timeline is part of the same transport reveal; unsupported providers use read-only progress. */
+.np-stage-timeline { display: grid; gap: .25rem; padding: .5rem 0 0; max-width: 44rem; }
+.np-stage-timeline :is(input, progress) {
+  display: block; width: 100%; margin: 0; accent-color: var(--np-accent);
+}
+.np-stage-timeline input { cursor: pointer; min-height: 1.15rem; }
+.np-stage-timeline input:is(.is-focused, :focus-visible) {
+  outline: 2px solid var(--np-accent); outline-offset: 3px; border-radius: .2rem;
+}
+.np-stage-times {
+  display: flex; justify-content: space-between; gap: 1rem; color: var(--ink-2);
+  font-size: clamp(11px, 1vw, 36px); font-variant-numeric: tabular-nums;
+}
 .np-stage-transport {
   display: flex;
   align-items: center;

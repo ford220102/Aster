@@ -731,6 +731,20 @@ mod probe {
         use super::*;
 
         #[test]
+        fn identical_dualshock4s_use_their_own_sdl_readings_not_an_ambiguous_model() {
+            let hardware = Some((0x054c, 0x09cc));
+            let targets = [
+                Target { id: 1, hardware, wired: false, xinput_slot: None, reported_power: sdl_power(1, 25) },
+                Target { id: 2, hardware, wired: false, xinput_slot: None, reported_power: sdl_power(1, 75) },
+            ];
+            assert!(unique_hardware(&targets).is_empty());
+            assert_eq!(sampled_power(&targets[0], None, None, || None), sdl_power(1, 25).unwrap());
+            assert_eq!(sampled_power(&targets[1], None, None, || None), sdl_power(1, 75).unwrap());
+            let missing = Target { id: 2, hardware, wired: false, xinput_slot: None, reported_power: None };
+            assert_eq!(sampled_power(&missing, None, None, || None), PadBattery::Unknown);
+        }
+
+        #[test]
         fn ultimate_2c_receiver_never_flashes_charging_or_overrides_windows() {
             let hardware = Some(ULTIMATE_2C_XINPUT);
             for percent in [-1, 10, 40, 70, 100] {

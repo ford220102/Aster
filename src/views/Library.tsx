@@ -32,6 +32,9 @@ import { applyLibraryView, libraryView, libraryViewChanges, libraryViewOptions, 
 import "./library-rows.css";
 import { useGameSeries } from "../gameSeries";
 import { gameNameOrder } from "../gameOrder";
+import { gameProgressCollections } from "../gameProgress";
+import { readWishlist } from "../wishlist";
+import { WishlistPanel } from "../components/WishlistPanel";
 
 /** A store whose games the library only shows in full after signing in. */
 type Account = "steam" | "xbox";
@@ -109,6 +112,9 @@ export function Library({ active, custom, emulation = false }: { active: boolean
   const storeGames = useStore((state) => state.storeGames);
   const sources = useStore((s) => s.settings?.sources);
   const showCounts = useStore((s) => s.settings?.aster?.showCollectionCounts !== false);
+  const progress = useStore((s) => s.settings?.aster?.gameProgress);
+  const wishlist = useStore((s) => s.settings?.aster?.wishlist);
+  const wishCount = useMemo(() => readWishlist(wishlist).length, [wishlist]);
   const steamIn = useStore((s) => !!s.accounts?.steam.connected);
   const xboxIn = useStore((s) => !!s.accounts?.xboxGamertag);
   const catalog = useStore((s) => s.catalog);
@@ -135,6 +141,7 @@ export function Library({ active, custom, emulation = false }: { active: boolean
       const list: Filter[] = [{ id: "emulation:all", label: "All games", games: emulated, signIn: [] }];
       const favorites = emulated.filter((game) => game.favorite);
       if (favorites.length) list.push({ id: "emulation:fav", label: "Favorites", games: favorites, signIn: [] });
+      list.push(...gameProgressCollections(emulated, progress, "emulation:"));
       const found = new Set(emulated.map((game) => game.emulationPlatform as string));
       for (const id of [...emulationConsoleOrder.filter((id) => found.has(id)), ...[...found].filter((id) => !emulationConsoleOrder.includes(id)).sort()]) {
         list.push({ id: "emulation:" + id, label: emulationConsoleName(id), console: id,
@@ -161,6 +168,8 @@ export function Library({ active, custom, emulation = false }: { active: boolean
     const list: Filter[] = [
       { id: "installed", label: "Installed (collection)", games: [...pending.values(), ...installed], signIn: [] },
       { id: "fav", label: "Favorites", games: installed.filter((x) => x.favorite), signIn: [] },
+      ...gameProgressCollections(visible, progress),
+      { id: "wishlist", label: "Wishlist", games: [], signIn: [] },
     ];
     // Without a sign-in the account's games simply aren't there: no sign-in tiles among them.
     const downloadable = missing.filter(game => !pending.has(game.id));
@@ -184,9 +193,9 @@ export function Library({ active, custom, emulation = false }: { active: boolean
       }
     // Collections with no games aren't shown (no favourites, nothing recent…); the
     // store tabs stay, with their count of 0. With nothing at all, the installed tab stays as the empty state.
-    const shown = list.filter((entry) => entry.source || entry.games.length > 0 || entry.signIn.length > 0);
-    return shown.length ? shown : list.slice(0, 1);
-  }, [games, visible, installed, installing, storeGames, sources, steamIn, xboxIn, custom, emulation, language, catalog, xboxOwned, gamePass]);
+    const shown = list.filter((entry) => entry.id === "wishlist" || entry.source || entry.games.length > 0 || entry.signIn.length > 0);
+    return shown.some(entry => entry.id !== "wishlist") ? shown : [list[0], ...shown];
+  }, [games, visible, installed, installing, storeGames, sources, steamIn, xboxIn, custom, emulation, language, catalog, xboxOwned, gamePass, progress]);
 
   // Each collection sorted and filtered as the player chose with X; its count follows what it shows.
   const views = useLibraryViews();
@@ -197,6 +206,7 @@ export function Library({ active, custom, emulation = false }: { active: boolean
   const series = useGameSeries(visible);
   const sagaDates = useSagaReleaseDates(visible, series);
   const filters = useMemo(() => collections.map((entry): Filter => {
+    if (entry.id === "wishlist") return entry; // Wishlist items are not Game records and have no Library view filters.
     const options = libraryViewOptions(entry.id, entry.games, !!entry.source);
     const value = libraryView(options, views[entry.id]);
     const changes = libraryViewChanges(value, options);
@@ -373,6 +383,7 @@ export function Library({ active, custom, emulation = false }: { active: boolean
   };
   useInput(
     (a) => {
+      if (filter.id === "wishlist" && a !== "lb" && a !== "rb") return false;
       if (tileAspects && justified.rows.length && (a === "left" || a === "right" || a === "up" || a === "down")) {
         const r = justified.rowOf[i] ?? 0;
         const row = justified.rows[r];
@@ -474,9 +485,9 @@ export function Library({ active, custom, emulation = false }: { active: boolean
           {showCounts && <span className="filter-count">{t(filter.games.length === 1 ? "1 game" : "{n} games", { n: filter.games.length })}</span>}
         </div> : <SectionRibbon active={active && !viewPanel} preserveSpace={false} showAll label={t("Filter")} value={filter.id}
           items={filters.map((entry) => {
-            const icon = libraryIcons[entry.id];
+            const icon = libraryIcons[entry.id] ?? libraryIcons[entry.id.replace(/^emulation:progress:/, "progress:")];
             return {
-              id: entry.id, label: t(entry.label), count: showCounts ? entry.games.length : undefined,
+              id: entry.id, label: t(entry.label), count: showCounts ? entry.id === "wishlist" ? wishCount : entry.games.length : undefined,
               logoOnly: hasExtendedConsoleLogo(entry.console),
               icon: icon ? <ShortcutGlyph className="source-icon" icon={icon} />
                 : entry.pass ? <GamePassMark /> : entry.console ? <EmulationConsoleMark consoleId={entry.console} variant={hasExtendedConsoleLogo(entry.console) ? "extended" : "badge"} decorative />
@@ -488,7 +499,7 @@ export function Library({ active, custom, emulation = false }: { active: boolean
             setSelection({ index: 0 });
           }} />}
       </div>,
-    [active, viewPanel, showCounts, custom, f, filter.games.length, filters, language]);
+    [active, viewPanel, showCounts, custom, f, filter.games.length, filters, language, wishCount]);
 
   return (
     <main className="library">
@@ -502,7 +513,7 @@ export function Library({ active, custom, emulation = false }: { active: boolean
           guide.setIndex(guide.index - 1);
         }} />}
       {header}
-      <div className="library-viewport" ref={filterPage}>
+      {filter.id === "wishlist" ? <WishlistPanel active={active} /> : <div className="library-viewport" ref={filterPage}>
         <div className="grid-scroll library-windowed-scroll" ref={scroller} onScroll={onScroll}>
           <div className={`library-scroll-range ${range ? "is-measured" : ""}`} style={range}>
             <div className={`grid library-windowed-grid${tileAspects ? " is-justified" : ""}`} ref={grid} key={page} data-dir={dir} style={position}
@@ -540,7 +551,7 @@ export function Library({ active, custom, emulation = false }: { active: boolean
             )}
           </div>
         </div>
-      </div>
+      </div>}
       <AnimatePresence>
         {active && viewPanel && filter.view && <LibraryViewPanel key="library-view" id={filter.id}
           view={filter.view.value} options={filter.view.options} onClose={() => setViewPanel(false)} />}

@@ -51,7 +51,7 @@ jobs:
           # A registry timeout can leave the yanked check incomplete even with exit 0.
           # Retry just that transient condition once; preserve all output and fail closed.
           for ($attempt = 1; $attempt -le 2; $attempt++) {
-            $auditLines = @(cargo audit --file src-tauri/Cargo.lock 2>&1 | ForEach-Object { Write-Host $_; "$_" })
+            $auditLines = @(cargo audit --file src-tauri/Cargo.lock --deny yanked 2>&1 | ForEach-Object { Write-Host $_; "$_" })
             $auditRC = $LASTEXITCODE
             if ($auditRC -ne 0) { throw "RustSec audit failed: $auditRC" }
             if (-not ($auditLines -match "couldn't check if the package is yanked")) { break }

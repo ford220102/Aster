@@ -106,8 +106,9 @@ namespace Aster.Setup {
           using (var transform = Assembly.GetManifestResourceStream("AsterOptions.mst"))
             return Verified(stream) && VerifiedFile(transform, "options.sha256") ? 0 : 1;
         }
-        // Started elevated by Aster's own updater (aster_update.rs): no window, progress in the file named.
-        if (args.Length == 2 && args[0] == "--update") return ApplyUpdate(Decode(args[1]));
+        // Legacy callers still send a second argument. Never decode it as a path or write to it
+        // from the elevated process: a lower-privileged caller can redirect files through links.
+        if ((args.Length == 1 || args.Length == 2) && args[0] == "--update") return ApplyUpdate();
         bool apply = args.Length == 9 && args[0] == "--apply-accepted";
         // Windows Settings → Apps → Uninstall starts this copy with /uninstall (Registration below).
         bool uninstall = args.Length == 1 && (args[0].Equals("/uninstall", StringComparison.OrdinalIgnoreCase) ||
@@ -153,8 +154,9 @@ namespace Aster.Setup {
 
     /// <summary>Installs this version over the installed one while Aster keeps running: same folder, same shortcuts,
     /// no window. The files Aster holds open are moved aside first (Windows lets a program in use be renamed, not
-    /// replaced) and removed at the next restart. Progress, 0 to 100, goes to <paramref name="progressFile"/>.</summary>
-    private static int ApplyUpdate(string progressFile) {
+    /// replaced) and removed at the next restart. The caller observes the process exit code; no elevated
+    /// progress writes to a caller-supplied filesystem path.</summary>
+    private static int ApplyUpdate() {
       if (!Elevated()) return 5;
       try {
         string folder = Registration.InstallLocation() ?? PreviousFolder();
@@ -170,10 +172,7 @@ namespace Aster.Setup {
         try {
           uint installed = Package.Install(Options(folder, desktop, start) + " MSIRESTARTMANAGERCONTROL=Disable",
             delegate { return false; },
-            delegate(int percent) {
-              if (percent < 0) return;
-              try { File.WriteAllText(progressFile, percent.ToString(English)); } catch (Exception) { }
-            },
+            delegate(int percent) { /* no elevated progress-file writes */ },
             delegate { files.Prepare(folder); });
           if (installed != 0 || files.Ready(folder)) result = installed;
         } finally {
@@ -186,7 +185,6 @@ namespace Aster.Setup {
           if (ControllerAccess.Accepted()) ControllerAccess.Apply(folder, true);
           // An Aster from before the drivers came with it gets them here. They never make the update fail.
           if (PadDrivers.Install(folder) == 3010) result = 3010;
-          try { File.WriteAllText(progressFile, "100"); } catch (Exception) { }
         }
         return (int)result;
       } catch (Exception) { return 1603; }

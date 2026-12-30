@@ -86,7 +86,11 @@ impl Achievements {
         self.unlocked = unlocked;
         self.total = total;
         if total > 0 {
-            self.percent = (100.0 * f64::from(unlocked) / f64::from(total)).round().min(100.0) as u8;
+            self.percent = if unlocked == total { 100 }
+                else if unlocked < total {
+                    (100.0 * f64::from(unlocked) / f64::from(total)).round().min(99.0) as u8
+                } else { 0 }; // inconsistent producer data must not report completion
+
         }
     }
 }
@@ -319,4 +323,27 @@ pub fn now() -> i64 {
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_secs() as i64)
         .unwrap_or(0)
+}
+
+#[cfg(test)]
+mod achievement_count_tests {
+    use super::Achievements;
+
+    #[test]
+    fn incomplete_counts_never_round_to_completion() {
+        let mut a = Achievements::default();
+        for (unlocked, total, expected) in [(0, 100, 0), (200, 201, 99), (999, 1000, 99),
+            (201, 201, 100), (202, 201, 0), (12, 50, 24)] {
+            a.count(unlocked, total);
+            assert_eq!(a.percent, expected);
+            assert_eq!((a.unlocked, a.total), (unlocked, total));
+        }
+    }
+
+    #[test]
+    fn unknown_total_preserves_provider_percent_not_assumed_completion() {
+        let mut a = Achievements { percent: 23, ..Default::default() };
+        a.count(12, 0);
+        assert_eq!(a.percent, 23);
+    }
 }

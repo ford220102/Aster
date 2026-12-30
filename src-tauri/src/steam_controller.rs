@@ -8,11 +8,36 @@ use windows_sys::Win32::Foundation::HMODULE;
 use windows_sys::Win32::System::LibraryLoader::GetProcAddress;
 
 const VALVE: u16 = 0x28de;
+/// SDL_GAMEPAD_BUTTON_GUIDE.
+const GUIDE: u32 = 1 << 5;
+/// Sticks centred and triggers released: SDL's virtual joystick rests a trigger at the bottom of its range,
+/// so a 0 there is a trigger pressed halfway.
+const REST: [i16; 6] = [0, 0, 0, 0, i16::MIN, i16::MIN];
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct Report {
     buttons: u32,
     axes: [i16; 6],
+}
+
+/// How much of the pad Aster takes. With Steam running and another program in front, that program is played
+/// through Steam: Aster watches only the Guide button, so nothing reaches it twice.
+#[derive(Default)]
+struct Share {
+    held_back: u32,
+}
+
+impl Share {
+    fn take(&mut self, report: &Report, leave_to_steam: bool) -> Report {
+        if leave_to_steam {
+            self.held_back = report.buttons & !GUIDE;
+            return Report { buttons: report.buttons & GUIDE, axes: REST };
+        }
+        // A button still down when Aster comes back in front was meant for the program that was there:
+        // the A that closed a game must not start it again.
+        self.held_back &= report.buttons;
+        Report { buttons: report.buttons & !self.held_back, axes: report.axes }
+    }
 }
 
 fn parse(data: &[u8]) -> Option<Report> {
@@ -90,6 +115,23 @@ type Handle = *mut c_void;
 // front. Never while Steam or SteamlessController runs: Steam Input and its layouts stay theirs.
 const MOUSE_LEASE: Duration = Duration::from_secs(2);
 
+/// Whether Steam or SteamlessController runs, looked up at most every two seconds and only with a pad there.
+#[derive(Default)]
+struct Manager {
+    running: bool,
+    check_after: Option<Instant>,
+}
+
+impl Manager {
+    fn running(&mut self, now: Instant, absent: impl FnOnce() -> bool) -> bool {
+        if self.check_after.is_none_or(|at| now >= at) {
+            self.check_after = Some(now + MOUSE_LEASE);
+            self.running = !absent();
+        }
+        self.running
+    }
+}
+
 #[derive(Default)]
 struct DesktopMapping {
     check_after: Option<Instant>,
@@ -151,6 +193,7 @@ fn controller_manager_absent() -> bool {
 
 struct Slot {
     mapping: DesktopMapping,
+    share: Share,
     hid: Handle,
     product: u16,
     active: Option<(u32, Handle, Report, Instant)>,
@@ -225,6 +268,7 @@ unsafe fn run(module: HMODULE) -> Option<()> {
     let mut generation = None;
     let mut scan = Instant::now();
     let mut retry = false;
+    let mut manager = Manager::default();
     loop {
         if Instant::now() >= scan {
             scan = Instant::now() + Duration::from_secs(1);
@@ -256,6 +300,7 @@ unsafe fn run(module: HMODULE) -> Option<()> {
                         path.to_vec(),
                         Slot {
                             mapping: DesktopMapping::default(),
+                            share: Share::default(),
                             hid,
                             product: info.product,
                             active: None,
@@ -267,7 +312,9 @@ unsafe fn run(module: HMODULE) -> Option<()> {
                 }
             }
         }
-        let mut manager_absent = None;
+        let steam = !slots.is_empty() && manager.running(Instant::now(), controller_manager_absent);
+        super::STEAM_MANAGES_PAD.store(steam, std::sync::atomic::Ordering::Release);
+        let leave_to_steam = steam && super::pad_elsewhere();
         slots.retain(|_, slot| {
             let mut raw = [0; 128];
             let mut state = None;
@@ -290,6 +337,7 @@ unsafe fn run(module: HMODULE) -> Option<()> {
                         .is_some_and(|entry| entry.3.elapsed() > Duration::from_secs(1))
             {
                 slot.mapping = DesktopMapping::default();
+                slot.share = Share::default();
                 if let Some((id, pad, _, _)) = slot.active.take() {
                     release(pad);
                     detach(id);
@@ -303,12 +351,13 @@ unsafe fn run(module: HMODULE) -> Option<()> {
             let Some(state) = state else {
                 return true;
             };
+            let state = slot.share.take(&state, leave_to_steam);
             let (id, pad) = if let Some((id, pad, last, at)) = slot.active.as_mut() {
                 *at = Instant::now();
                 // Only renew on live input, after the virtual pad has opened.
                 // Keep this outside SDL's joystick lock, including idle reports.
                 if let Some(send) = send.filter(|_| super::input_available() && super::steam_controller_connected()) {
-                    slot.mapping.refresh(*at, || *manager_absent.get_or_insert_with(controller_manager_absent),
+                    slot.mapping.refresh(*at, || !steam,
                         |report| send(slot.hid, report.as_ptr(), report.len()));
                 }
                 if *last == state {
@@ -401,4 +450,36 @@ fn desktop_mapping_backs_off_on_unsupported_handles() {
         mapping.refresh(now + Duration::from_secs(30), || true, |_| { wrote = true; 64 });
         assert!(wrote);
     }
+}
+
+#[test]
+fn with_steam_running_another_program_leaves_aster_only_the_guide_button() {
+    let pressed = Report { buttons: 0x3f, axes: [100, -200, 300, -400, 500, -600] };
+    let mut share = Share::default();
+    assert_eq!(share.take(&pressed, false), pressed);
+    assert_eq!(share.take(&pressed, true), Report { buttons: GUIDE, axes: REST });
+    assert_eq!(share.take(&Report { buttons: 0x1f, ..pressed }, true), Report { buttons: 0, axes: REST });
+}
+
+#[test]
+fn a_button_held_since_the_game_is_not_a_press_in_aster() {
+    let report = |buttons| Report { buttons, axes: REST };
+    let mut share = Share::default();
+    share.take(&report(0b01), true);
+    // Aster is in front again with A still down; B is a press of its own.
+    assert_eq!(share.take(&report(0b01), false).buttons, 0);
+    assert_eq!(share.take(&report(0b11), false).buttons, 0b10);
+    // Let go once, A works again.
+    assert_eq!(share.take(&report(0b00), false).buttons, 0);
+    assert_eq!(share.take(&report(0b01), false).buttons, 0b01);
+}
+
+#[test]
+fn steam_is_looked_up_every_two_seconds_at_most() {
+    let now = Instant::now();
+    let mut manager = Manager::default();
+    assert!(!manager.running(now, || true));
+    assert!(!manager.running(now + Duration::from_millis(1999), || panic!("looked up again too soon")));
+    assert!(manager.running(now + MOUSE_LEASE, || false));
+    assert!(!manager.running(now + MOUSE_LEASE * 2, || true));
 }

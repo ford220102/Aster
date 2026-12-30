@@ -27,9 +27,9 @@ export const BUILTIN_TABS: { id: BuiltinTab; label: string; icon: string; option
   { id: "settings", label: "Settings", icon: "settings", required: true },
 ];
 
-export const DEFAULT_WIDGETS: WidgetId[] = ["activity", "weather", "news", "music", "audio", "apps", "notifications", "discord", "steamFriends", "lossless"];
-const EARLIER_WIDGETS = DEFAULT_WIDGETS.filter((id) => id !== "lossless");
-export const widgetSettingsVersion = 4;
+export const DEFAULT_WIDGETS: WidgetId[] = ["activity", "weather", "news", "music", "audio", "apps", "notifications", "discord", "steamFriends", "lossless", "opensense"];
+const EARLIER_WIDGETS = DEFAULT_WIDGETS.filter((id) => id !== "lossless" && id !== "opensense");
+export const widgetSettingsVersion = 5;
 export function visibleWidgets(widgets?: WidgetId[], version?: number) {
   if (!widgets) return DEFAULT_WIDGETS;
   if ((version ?? 0) >= widgetSettingsVersion) return widgets;
@@ -41,7 +41,8 @@ export function visibleWidgets(widgets?: WidgetId[], version?: number) {
   }
   // Migrate only the complete previous default. Keep a custom layout opt-in.
   if ((version ?? 0) < 3 && EARLIER_WIDGETS.every(id => id === "steamFriends" || updated.has(id))) updated.add("steamFriends");
-  if (EARLIER_WIDGETS.every(id => updated.has(id))) updated.add("lossless");
+  if ((version ?? 0) < 4 && EARLIER_WIDGETS.every(id => updated.has(id))) updated.add("lossless");
+  if (updated.has("lossless") && EARLIER_WIDGETS.every(id => updated.has(id))) updated.add("opensense");
   return [...updated];
 }
 

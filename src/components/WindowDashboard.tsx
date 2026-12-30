@@ -22,6 +22,8 @@ import { ActionConfirmation } from "./ActionConfirmation";
 import { ShellPowerConfirmation, SYSTEM_POWER_ACTIONS, type SystemPowerAction } from "./ShellPowerConfirmation";
 import { canQuitAster, useRuntimeMode } from "../runtimeMode";
 import { SystemMonitor } from "./SystemMonitor";
+import { DashboardAppVolume } from "./DashboardAppVolume";
+import { dashboardAudioTarget, sameDashboardAudioTarget, type DashboardAudioTarget } from "./dashboardAudio";
 import "./window-dashboard.css";
 
 /** One card: a game or an app, with every window it has open (see window_dashboard.rs). The first
@@ -237,6 +239,7 @@ function DashboardVisit({ dismiss, ready = true, image, fromAster = false, trace
   const [revision, refresh] = useState(0);
   const [size, setSize] = useState({ width: 0, height: 0, scale: window.devicePixelRatio || 1 });
   const [menu, setMenu] = useState<{ row: number } | null>(null);
+  const [volumeWindow, setVolumeWindow] = useState<DashboardAudioTarget | null>(null);
   // Andrea, 21 Dec: Down on a card with more windows unfolds them under it; Up folds them back.
   // `folding` keeps them drawn while they shrink back into their card.
   const [unfold, setUnfold] = useState<{ key: string; row: number; folding?: boolean } | null>(null);
@@ -307,6 +310,11 @@ function DashboardVisit({ dismiss, ready = true, image, fromAster = false, trace
   const unfolded = !!unfold && !unfold.folding && parentIndex === index && linkedRow.length > 0;
   const linkedIndex = unfolded ? Math.min(unfold.row, linkedRow.length - 1) : -1;
   const chosenLinked = unfolded ? linkedRow[linkedIndex] : undefined;
+  const audioTarget = dashboardAudioTarget(chosenLinked ?? current);
+  const volumeOpen = !!(menu && volumeWindow && sameDashboardAudioTarget(volumeWindow, audioTarget) && !monitor && present && ready && !powerShowing && !panelClosing && !returnAfterPanel);
+  useEffect(() => {
+    if (volumeWindow && !volumeOpen) setVolumeWindow(null);
+  }, [volumeWindow, volumeOpen]);
   const boxes = useMemo(() => awaitingList ? [] : layout(size.width, size.height, visible, index, !!menu || unfolded),
     [awaitingList, size.width, size.height, visible, index, menu, unfolded]);
   const parentBox = boxes[parentIndex];
@@ -942,8 +950,11 @@ function DashboardVisit({ dismiss, ready = true, image, fromAster = false, trace
   }, [covered, panelClosing]);
 
   const hasLinked = !!current?.linked?.length && !current.home && !current.youtube;
+  const volumeOption: Option[] = isTauri && audioTarget ? [{ id: "volume", label: t("Volume"),
+    run: () => setVolumeWindow(audioTarget) }] : [];
   const options: Option[] = chosenLinked ? [
     { id: "close-window", label: t("Close window"), run: () => closeWindow(chosenLinked) },
+    ...volumeOption,
   ] : current.home ? (["quit", "sleep", "restart", "shutdown"] as const)
     .filter((action) => action !== "quit" || canQuit).map((action) => {
     const copy = SYSTEM_POWER_ACTIONS[action];
@@ -952,6 +963,7 @@ function DashboardVisit({ dismiss, ready = true, image, fromAster = false, trace
       run: () => { setPowerShowing(true); setPowerAction(action); } };
   }) : [
     { id: "close", label: t("Close"), run: () => close(current) },
+    ...volumeOption,
     ...(game ? [
       { id: "details", label: t("Game details"), run: () => toAster(() => openGameDetails(game)) },
       { id: "options", label: t("Game options"), run: () => toAster(() => openGameMenu(game)) },
@@ -959,7 +971,7 @@ function DashboardVisit({ dismiss, ready = true, image, fromAster = false, trace
   ];
   const row = menu ? Math.min(menu.row, options.length - 1) : 0;
 
-  const active = present && !monitor && !powerShowing && !returnAfterPanel;
+  const active = present && !monitor && !powerShowing && !returnAfterPanel && !volumeOpen;
   const viewRequest = useRef(0);
   useLayoutEffect(() => () => { viewRequest.current++; }, [active, menu]);
   useInput((a, repeat, _phase, _origin, _key, viewPadId) => {
@@ -1064,7 +1076,10 @@ function DashboardVisit({ dismiss, ready = true, image, fromAster = false, trace
 
   const focusBox = boxes[index];
   const count = current.windows ?? 1;
-  const optionsMenu = <div className="window-dashboard-options" role="menu" aria-label={t("Options")} inert={powerShowing}>
+  const optionsMenu = volumeOpen && volumeWindow ? <DashboardAppVolume
+    key={[volumeWindow.handle, volumeWindow.pid, volumeWindow.created].join(":")}
+    target={volumeWindow} title={(chosenLinked ?? current).title} priority={CENTER_PRIORITY + 1}
+    close={() => setVolumeWindow(null)} /> : <div className="window-dashboard-options" role="menu" aria-label={t("Options")} inert={powerShowing}>
     {options.map((option, n) => <PanelRowButton key={option.id} role="menuitem" focused={n === row} tabIndex={n === row ? 0 : -1}
       ref={n === row && !powerShowing ? (node) => node?.focus({ preventScroll: true }) : undefined}
       row={{ label: option.label, leading: option.leading }}

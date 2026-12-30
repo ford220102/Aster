@@ -34,8 +34,10 @@ import { GameWorkspace } from "./GameWorkspace";
 import { useHints } from "./Hints";
 import { useGameLanguages } from "../gameLanguages";
 import { GameLanguageField } from "./GameLanguageField";
-import { ControllerDriverNeeded, GamePadTypeField, type XboxPadType } from "./GamePadTypeField";
+import { ControllerDriverNeeded, GamePadTypeField, type XboxPadChoice } from "./GamePadTypeField";
+import { padTypeChoice, resolvePadType, updatePadType } from "../padType";
 import { GameChoiceField } from "./GameChoiceField";
+import { changeGameProgress, gameProgressFor, gameProgressStates, isGameProgress } from "../gameProgress";
 import { GamePowerField } from "./GamePowerField";
 import { hasPowerModes } from "../usePowerControls";
 import { controllerDriverReady, type ControllerDriverId } from "../controllerDrivers";
@@ -302,8 +304,13 @@ function GameMenuPages({ game, onClose }: { game: Game; onClose: () => void }) {
   const steamWays = current.source === "steam" ? prefs?.steamLaunchWays?.[current.id] : undefined;
   const [wayOpen, setWayOpen] = useState(false);
   const override = prefs?.gameDualSenseAsXbox?.[current.id];
-  const padType: XboxPadType = prefs?.gameXboxPadType?.[current.id] === "xbox360" ? "xbox360" : "xboxone";
+  const padChoice = padTypeChoice(prefs?.gameXboxPadType?.[current.id]);
+  const padDefaultType = resolvePadType(undefined, prefs?.defaultXboxPadType);
+  const padType = resolvePadType(padChoice, padDefaultType);
   const [padTypeOpen, setPadTypeOpen] = useState(false);
+  const [progressOpen, setProgressOpen] = useState(false);
+  const progress = gameProgressFor(prefs?.gameProgress, current.id);
+  useEffect(() => { setProgressOpen(false); }, [current.id]);
   const [powerOpen, setPowerOpen] = useState(false);
   const [powerKnown, setPowerKnown] = useState(powerModes);
   const powerMode = prefs?.gamePowerMode?.[current.id] ?? "";
@@ -400,7 +407,7 @@ function GameMenuPages({ game, onClose }: { game: Game; onClose: () => void }) {
   const present = useIsPresent();
   const reduced = useReducedMotion();
   const ownSurface = present && (page === "menu" || page === "properties");
-  const interactive = ownSurface && !removalOpen && !choosingExecutable && !editing && !saving && !moveOpen && !languageOpen && !padTypeOpen && !powerOpen && !optiOpen && !driverNeeded;
+  const interactive = ownSurface && !removalOpen && !choosingExecutable && !editing && !saving && !moveOpen && !languageOpen && !padTypeOpen && !progressOpen && !powerOpen && !optiOpen && !driverNeeded;
   const detailsPage = page === "metadata";
   const focused = page === "properties" ? propertyFocus : menuFocus;
   const setFocused = page === "properties" ? setPropertyFocus : setMenuFocus;
@@ -600,7 +607,7 @@ function GameMenuPages({ game, onClose }: { game: Game; onClose: () => void }) {
       setSaving(false);
     }
   };
-  const choosePadType = async (type: XboxPadType) => {
+  const choosePadType = async (type: XboxPadChoice) => {
     setSaving(true);
     try {
       if (type === "xbox360" && !await controllerDriverReady("xbox-360")) {
@@ -608,13 +615,11 @@ function GameMenuPages({ game, onClose }: { game: Game; onClose: () => void }) {
         return setDriverNeeded("xbox-360");
       }
       await commitSettings((settings) => {
-        const next = { ...settings.aster?.gameXboxPadType };
-        if (type === "xbox360") next[current.id] = type;
-        else delete next[current.id];
+        const next = updatePadType(settings.aster?.gameXboxPadType, current.id, type);
         return { ...settings, aster: { ...settings.aster, gameXboxPadType: next } };
       });
       // A game in progress gets the other pad at once: the one it has is taken away first.
-      if (dualSenseAsXbox) {
+      if (dualSenseAsXbox && resolvePadType(type, padDefaultType) !== padType) {
         await gameDualSenseLive(current.id, false);
         await gameDualSenseLive(current.id, true);
       }
@@ -783,6 +788,15 @@ function GameMenuPages({ game, onClose }: { game: Game; onClose: () => void }) {
     ...(appMenu && libraryGame ? [{ id: "remove-app", label: t("Remove"),
       icon: <path d="M4 6h16M9 6V3h6v3M6 6l1 14h10l1-14M10 10v6m4-6v6" />, run: () => setRemovalOpen(true) }] : []),
   ];
+  const chooseProgress = (value: string) => {
+    if (saving || (value !== "" && !isGameProgress(value))) return;
+    const id = current.id;
+    if (!useStore.getState().games.some(entry => entry.id === id && entry.kind !== "app")) return;
+    setSaving(true);
+    void commitSettings(settings => ({
+      ...settings, aster: { ...settings.aster, gameProgress: changeGameProgress(settings.aster?.gameProgress, id, value) },
+    })).catch(error => toast(errorText(error), "warn")).finally(() => setSaving(false));
+  };
   const properties: Item[] = [
     // Name and «Sort as» are text fields always in view, like Launch options (Andrea, 21 Dec).
     // «Sort as», as in Steam: seen only here, it changes only the Library's alphabetical order.
@@ -817,6 +831,7 @@ function GameMenuPages({ game, onClose }: { game: Game; onClose: () => void }) {
       run: () => void invoke("ubisoft_verify_game", { id: current.id }).catch((error) => toast(errorText(error), "warn")) }] : []),
     ...(localPath ? [{ id: "property-executable", label: t("Change executable"), icon: glyph.executable,
       run: () => { if (!saving) setChoosingExecutable(true); } }] : []),
+    ...(libraryGame && !appMenu ? [{ id: "property-progress", run: () => setProgressOpen(true) }] : []),
     ...(libraryGame && !appMenu ? [{ id: "property-hidden", label: t("Hide game"), icon: glyph.hidden,
       checked: !!libraryGame.hidden, run: () => void toggleHidden() }] : []),
     ...(libraryGame && !appMenu && !current.site && desktopHdr != null ? [{
@@ -1006,7 +1021,13 @@ function GameMenuPages({ game, onClose }: { game: Game; onClose: () => void }) {
             if (item.id === "property-language" && languages && libraryGame) return <GameLanguageField key={item.id} game={libraryGame}
               languages={languages} selected={selectedField === item.id} open={languageOpen && ownSurface}
               onOpen={() => setLanguageOpen(true)} onClose={() => setLanguageOpen(false)} onSelect={() => setPropertyFocus(item.id)} />;
-            if (item.id === "property-pad-type") return <Fragment key={item.id}><GamePadTypeField type={padType}
+            if (item.id === "property-progress") return <GameChoiceField key={current.id + item.id} id={item.id} label={t("Game status")}
+              icon={<MenuIcon><path d="M9 11l3 3l8 -8M20 12v7a2 2 0 0 1 -2 2h-12a2 2 0 0 1 -2 -2v-12a2 2 0 0 1 2 -2h8" /></MenuIcon>}
+              value={progress} options={[{ id: "", label: t("None") }, ...gameProgressStates.map(([id, label]) => ({ id, label: t(label) }))]}
+              selected={selectedField === item.id} open={progressOpen && ownSurface}
+              onOpen={() => setProgressOpen(true)} onClose={() => setProgressOpen(false)} onSelect={() => setPropertyFocus(item.id)}
+              onChoose={chooseProgress} />;
+            if (item.id === "property-pad-type") return <Fragment key={item.id}><GamePadTypeField type={padChoice} fallback={padDefaultType}
               selected={selectedField === item.id} open={padTypeOpen && ownSurface}
               onOpen={() => setPadTypeOpen(true)} onClose={() => setPadTypeOpen(false)} onSelect={() => setPropertyFocus(item.id)}
               onChoose={(type) => { if (!saving) void choosePadType(type); }} />

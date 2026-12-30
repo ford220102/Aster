@@ -1,3 +1,4 @@
+import { seekTarget } from "./playbackTimeline";
 import { create } from "zustand";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
@@ -312,7 +313,17 @@ export function skipTrack(step: number, automatic = false) {
 }
 
 export function seekMusic(seconds: number) {
-  if (Number.isFinite(audio.duration)) audio.currentTime = Math.max(0, Math.min(audio.duration, seconds));
+  const target = seekTarget(audio.duration, seconds);
+  if (target === null) return false;
+  try {
+    audio.currentTime = target;
+    useMusic.setState({ elapsed: audio.currentTime });
+    return true;
+  } catch {
+    // Metadata can disappear when a track changes. No invalid seek is retried
+    // against the next track.
+    return false;
+  }
 }
 
 export function jumpTrack(seconds: number) {

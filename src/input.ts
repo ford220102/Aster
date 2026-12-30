@@ -9,6 +9,7 @@ import { focusedLevel, horizontalRepeater, type HorizontalMove } from "./rightSt
 import { lean } from "./coverLife";
 import { holdResidual } from "./holdSpring";
 import { browserPadProfile, genericPad, nativePadProfile, type NativePadState, type PadProfile } from "./padProfiles";
+import { createPadEcho } from "./padKeyEcho";
 import { claimPad, initialPadOwnership, onlyRealPad, PAD_HANDOFF_MS, settlePadClaim, type PadClaim, type PadOwnership } from "./padOwnership";
 
 export type Action =
@@ -400,6 +401,8 @@ export function applyNativePadState(next: NativePadState, activity = false) {
   }
   if (previous?.sequence === next.sequence) return;
   nativeState = next;
+  if (steamPadIds(previous) !== steamPadIds(next)) steamEcho.reset();
+  steamEcho.setEnabled(steamPadIds(next) !== "");
   const pad = next.available ? next.pads.find((item) => item.id === next.activeId) : undefined;
   if (!pad) {
     if (previous?.activeId != null) {
@@ -515,6 +518,7 @@ export function setNativeNavigation(samples: readonly NativeNavigationSample[]) 
   nativePanelTicket = samples[0]?.panel_ticket;
   if (samples.length) wakeInput();
   nativeYouTubeBackHeld = samples.some(sample => sample.youtube_back_held);
+  sampleSteamController(samples);
   nativeNavigation = samples.map(({ id, buttons, axes, home_chord }) => ({
     index: -(id + 1),
     connected: true,
@@ -527,6 +531,29 @@ export function setNativeNavigation(samples: readonly NativeNavigationSample[]) 
       return { pressed: value > 0.5, value };
     }),
   }));
+}
+
+/** What Steam's Desktop layout repeats of a Steam Controller press. Nothing without one. */
+const steamEcho = createPadEcho();
+function steamPadIds(state?: NativePadState) {
+  return state?.available && state.steamManagesPad === true
+    ? state.pads.filter(pad => !pad.virtual && pad.model === "steam-controller").map(pad => pad.id).sort((a, b) => a - b).join(",")
+    : "";
+}
+const isSteamController = (id: number) => !!nativeState?.available && nativeState.steamManagesPad === true
+  && nativeState.pads.some(pad => pad.id === id && !pad.virtual && pad.model === "steam-controller");
+function sampleSteamController(samples: readonly NativeNavigationSample[]) {
+  let held = 0;
+  const pulls: number[] = [];
+  for (const { id, buttons, axes: [x, y, , , left, right] } of samples) {
+    if (!isSteamController(id)) continue;
+    // The left stick and the triggers. The reader has 20 buttons (steam_controller.rs), so these bits are free.
+    const moved = [x < -16_384, x > 16_384, y < -16_384, y > 16_384, left > 4_096, right > 4_096];
+    held |= moved.reduce((bits, on, index) => bits | Number(on) << (20 + index), buttons & 0xfffff);
+    pulls.push(left, right);
+  }
+  if (pulls.length === 0) steamEcho.reset();
+  else steamEcho.sample(held, performance.now(), pulls);
 }
 
 const VERTICAL_DIRECTIONS = new Set<Action>(["up", "down"]);
@@ -1095,6 +1122,12 @@ function pollFrame(t: number) {
     const h = held.get(action);
     if (!h) {
       setDevice("pad");
+      // Steam's key for this press arrived first and has already done it.
+      if (nativeState?.pads.some(pad => isSteamController(pad.id)) && steamEcho.pressRepeats(action, t, recentNativeInput?.at)) {
+        const lead = leadEntry();
+        held.set(action, { since: t, last: t, owner: lead?.repeatPad.current?.(action) ? lead : undefined });
+        continue;
+      }
       if (action === "b" && holdBack("pad")) {
         held.set(action, { since: t, last: t });
         continue;
@@ -1246,6 +1279,7 @@ function onKey(e: KeyboardEvent) {
   const action = KEYS[e.key] ?? KEYS[e.key.toLowerCase()];
   if (!action) return;
   e.preventDefault();
+  if (!pointerBack && steamEcho.repeats(performance.now(), e.timeStamp)) return;
   // The mouse stays the active device: hints and focus rings must not jump to the keyboard.
   // Nor does a pad that sends keys of its own (Steam Input's desktop layout, Windows
   // controller mappings): the hints keep showing the pad's buttons.
@@ -1260,6 +1294,7 @@ function onKey(e: KeyboardEvent) {
     repeatingKeys.add(action);
     syncFastNavigation();
   }
+  if (!pointerBack && !e.repeat) steamEcho.key(action, e.timeStamp);
   // The mouse's Back button and a replayed Escape have no release to wait for.
   if (action === "b" && !e.repeat && e.isTrusted && !pointerBack && holdBack("keys", e.key)) return;
   dispatch(action, e.repeat, "interface", undefined, pointerBack ? undefined : e.key);
@@ -1391,7 +1426,28 @@ function installMouseIdle(window: Window, signal: AbortSignal) {
   signal.addEventListener("abort", reveal, { once: true });
 }
 
+/** Clicks and wheel turns that Steam's Desktop layout sends for a Steam Controller press. A button's release
+ *  follows its press: both are dropped, or neither. */
+function dropSteamMouse(window: Window, signal: AbortSignal) {
+  const dropped = new Set<number>();
+  const drop = (event: MouseEvent) => {
+    if (!event.isTrusted) return;
+    const pressed = event.type === "pointerdown" || event.type === "mousedown";
+    const echo = event.type === "wheel" ? steamEcho.turns(performance.now())
+      : pressed ? steamEcho.repeats(performance.now(), event.timeStamp)
+      : dropped.has(event.type === "contextmenu" ? 2 : event.button);
+    if (pressed) dropped[echo ? "add" : "delete"](event.button);
+    if (!echo) return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+  };
+  for (const type of ["pointerdown", "pointerup", "mousedown", "mouseup", "click", "auxclick", "contextmenu", "wheel"] as const) {
+    window.addEventListener(type, drop, { capture: true, passive: false, signal });
+  }
+}
+
 function bindInputWindow(window: Window, signal: AbortSignal) {
+  dropSteamMouse(window, signal);
   window.addEventListener("keydown", onKey, { signal });
   if (window !== globalThis.window) {
     window.addEventListener("click", pointerFeedback, { capture: true, passive: true, signal });

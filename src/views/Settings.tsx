@@ -1,3 +1,5 @@
+import { deadZonePercent } from "../padDeadZone";
+import { resolvePadType } from "../padType";
 import { useSurfaceSuspended } from "../surface";
 import { byEmulatorLabel, emulatorProfileLabel } from "../emulatorLabel";
 import { useWidgetAvailability } from "../widgetAvailability";
@@ -241,7 +243,7 @@ const FREEABLE: Record<Freeable["id"], string> = {
   temporary: "Temporary files", recycle: "Recycle Bin", "steam-shaders": "Shaders of uninstalled Steam games", graphics: "Graphics driver cache",
 };
 const WHERE: { category: Category; zone: Zone; rowId: string | null } = { category: "appearance", zone: "categories", rowId: null };
-const WIDGET_NAMES = { activity: "Your game", weather: "Weather", news: "News", music: "Music", audio: "Quick settings", apps: "Apps", notifications: "Notifications", discord: "Discord", steamFriends: "Steam Friends", lossless: "Lossless Scaling" };
+const WIDGET_NAMES = { activity: "Your game", weather: "Weather", news: "News", music: "Music", audio: "Quick settings", apps: "Apps", notifications: "Notifications", discord: "Discord", steamFriends: "Steam Friends", lossless: "Lossless Scaling", opensense: "OpenSense" };
 const isAction = (row: Row): row is ActionRow => row.kind !== "group";
 const isExternal = (flow: Flow): flow is ExternalStore => EXTERNAL_STORES.some((store) => store.id === flow);
 
@@ -677,7 +679,7 @@ export function Settings({ active }: { active: boolean }) {
   const setEngine = (change: Partial<CinemaEngineSettings>) => changePreference(saveCinemaEngine(change));
   const choice = <T extends string | number>(
     id: string, label: string, selected: T, options: readonly (readonly [T, React.ReactNode])[], choose: (value: T) => void,
-  ): ActionRow => ({ kind: "button", id, label, run: () => {}, choices: {
+  ): Extract<ActionRow, { kind: "button" }> => ({ kind: "button", id, label, run: () => {}, choices: {
     selected: String(selected), options: options.map(([key, label]) => ({ id: String(key), label })),
     choose: (value) => {
       const item = options.find(([key]) => String(key) === value);
@@ -1196,6 +1198,16 @@ export function Settings({ active }: { active: boolean }) {
         HOME_BUTTONS.slice(1).map((_, index) => [index + 1, <HomeShortcutGlyph profile={padProfile} index={index + 1} />] as const),
         homeShortcut => set({ homeShortcut }))] : []),
       { kind: "button", id: "pad-shortcuts", label: t("Show controller shortcuts"), run: () => setFlow("padShortcuts") },
+      { ...choice("default-xbox-pad-type", t("Default controller type"), resolvePadType(undefined, prefs?.defaultXboxPadType),
+        [["xboxone", t("Xbox One")], ["xbox360", t("Xbox 360")]] as const, defaultXboxPadType => set({ defaultXboxPadType })),
+        description: t("Applies to games using a virtual Xbox controller. You can override this in each game’s Properties. If the selected driver is unavailable, Aster uses Xbox One.") },
+      { kind: "group", label: t("Virtual Xbox controller dead zones (next game launch)") },
+      { kind: "slider", id: "virtual-left-stick-dead-zone", label: t("Left stick dead zone"),
+        value: deadZonePercent(prefs?.virtualLeftDeadZone), scale: { max: 50, step: 1, text: value => `${value}%` },
+        set: virtualLeftDeadZone => set({ virtualLeftDeadZone: deadZonePercent(virtualLeftDeadZone) }) },
+      { kind: "slider", id: "virtual-right-stick-dead-zone", label: t("Right stick dead zone"),
+        value: deadZonePercent(prefs?.virtualRightDeadZone), scale: { max: 50, step: 1, text: value => `${value}%` },
+        set: virtualRightDeadZone => set({ virtualRightDeadZone: deadZonePercent(virtualRightDeadZone) }) },
       ...(controllerDriverRows.length ? [{ kind: "group" as const, label: t("Controller drivers") }, ...controllerDriverRows] : []),
     ],
     system: [

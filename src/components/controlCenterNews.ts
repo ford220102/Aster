@@ -151,11 +151,32 @@ export interface Headline {
   source: string;
   date: number;
   categories: NewsCategory[];
+  generalSource?: boolean;
   image?: string;
 }
 
+// Catalog "all" tags mark general newspapers independently of topic categories. Resolve
+// the flag by URL at read time too, so old saved feed objects and cached headlines work.
+const generalNewsSourceUrls = new Set(Object.values(newsSourceCatalog).flatMap((feeds) =>
+  feeds.filter((feed) => feed.tags.includes("all")).map((feed) => feed.url)));
+
+export function headlineTopicFields(headline: Headline, feed: NewsFeed) {
+  return {
+    categories: feed.tags?.length && !headline.categories.length ? feed.tags : headline.categories,
+    generalSource: generalNewsSourceUrls.has(feed.url),
+  };
+}
+
+export function mergeNewsHeadlineTopics(first: Headline, item: Headline) {
+  return {
+    categories: [...new Set([...first.categories, ...item.categories])],
+    generalSource: first.generalSource === true || item.generalSource === true,
+  };
+}
+
 export function showsNewsTopic(headline: Headline, topics?: readonly NewsCategory[]) {
-  return topics === undefined || headline.categories.some((category) => topics.includes(category));
+  return topics === undefined || (topics.length > 0 && (headline.generalSource === true ||
+    headline.categories.some((category) => topics.includes(category))));
 }
 
 export function feedUrl(source: string, base?: string) {
@@ -419,12 +440,12 @@ export function useNewsHeadlines(configured: readonly NewsFeed[]) {
   useEffect(() => { requestHeadlines(feeds); }, [feeds]);
   const headlines = useMemo(() => {
     const items = feeds.flatMap((feed) => {
-      const { url, tags } = feed;
+      const { url } = feed;
       const name = singleSourceFeed(url) ? newsFeedName(feed) : undefined;
       return (headlinesByFeed.get(url)?.items ?? []).filter((item) => !removedNewsSource(item.url, item.source)).map((item) => ({
         ...item,
         source: name ?? (newsSourceName(item.source, item.url) || item.source),
-        ...(tags?.length && !item.categories.length ? { categories: tags } : {}),
+        ...headlineTopicFields(item, feed),
       }));
     });
     items.sort((a, b) => b.date - a.date || a.title.localeCompare(b.title));
@@ -433,7 +454,7 @@ export function useNewsHeadlines(configured: readonly NewsFeed[]) {
       const first = unique.get(item.url);
       unique.set(item.url, first ? {
         ...first, image: first.image ?? item.image, author: first.author ?? item.author,
-        categories: [...new Set([...first.categories, ...item.categories])],
+        ...mergeNewsHeadlineTopics(first, item),
       } : item);
     }
     return [...unique.values()];
