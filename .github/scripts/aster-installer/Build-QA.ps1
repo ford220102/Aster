@@ -133,7 +133,7 @@ try {
 } finally {
     Run-Logged 'python' @('-B','.github/scripts/cemu-resource/stage_ffmpeg.py','--restore','--destination',$ffmpeg) 'ffmpeg-restore.log'
 }
-# Only source-QA-identical non-runtime generated docs/schema may be restored,
+# Only source-QA-identical generated docs/schema and exact semantically unchanged ACL TOMLs may be restored,
 # and only in the fresh worktree, after the actual release build and LFS restoration.
 if ((Get-FileHash -LiteralPath $metadataReceipt -Algorithm SHA256).Hash -cne $sourceReceiptHash) { throw 'Source metadata receipt changed during packaging' }
 Run-Logged 'python' @('-B','.github/scripts/aster-installer/verify_checkout.py','compare-restore','--root',$root,'--sha',$env:GITHUB_SHA,'--receipt',$metadataReceipt) 'fresh-final-checkout.log'
