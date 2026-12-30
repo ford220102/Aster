@@ -74,7 +74,13 @@ class ProvenanceTests(unittest.TestCase):
         script = ROOT / ".github/scripts/aster-security/audit_glib_provenance.py"
         with tempfile.TemporaryDirectory() as td:
             redirected = Path(td) / "mirror.lock"
-            redirected.symlink_to(LOCK)
+            try:
+                redirected.symlink_to(LOCK)
+            except OSError as error:
+                # Windows hosted runners may prohibit unprivileged symlinks.
+                if getattr(error, "winerror", None) == 1314:
+                    self.skipTest("Windows runner has no symlink privilege")
+                raise
             before = LOCK.read_bytes()
             run = subprocess.run(
                 [sys.executable, "-B", str(script), "--vendor", str(VENDOR),
