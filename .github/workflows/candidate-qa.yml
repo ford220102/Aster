@@ -61,6 +61,18 @@ jobs:
           try {
             $config.bundle.resources.Remove($key)
             $config | ConvertTo-Json -Depth 100 | Set-Content -LiteralPath $path -Encoding utf8
+            $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+            $vs = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+            $dumpbin = Get-ChildItem "$vs\VC\Tools\MSVC\*\bin\Hostx64\x64\dumpbin.exe" | Sort-Object FullName -Descending | Select-Object -First 1
+            if (!$dumpbin) { throw 'MSVC dumpbin unavailable' }
+            $messages = cargo test --locked --manifest-path src-tauri/Cargo.toml --no-run --message-format=json
+            if ($LASTEXITCODE -ne 0) { throw 'Rust test compilation failed' }
+            $executables = @($messages | ForEach-Object { try { $_ | ConvertFrom-Json -ErrorAction Stop } catch {} } | Where-Object { $_.reason -eq 'compiler-artifact' -and $_.profile.test -and $_.executable } | ForEach-Object { $_.executable })
+            if (!$executables.Count) { throw 'No test executables found' }
+            foreach ($exe in $executables) {
+              Write-Host "Imports for $exe"
+              & $dumpbin.FullName /DEPENDENTS /IMPORTS $exe
+            }
             cargo test --locked --manifest-path src-tauri/Cargo.toml
             if ($LASTEXITCODE -ne 0) { throw "Rust tests failed: $LASTEXITCODE" }
           } finally {
