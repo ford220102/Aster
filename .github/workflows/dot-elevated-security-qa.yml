@@ -48,6 +48,8 @@ jobs:
         run: |
           python -B -m unittest discover -s .github/scripts/aster-security -p test_online_audit_gate.py -v
           if ($LASTEXITCODE -ne 0) { throw 'Online audit policy self-tests failed' }
+          python -B -m unittest discover -s .github/scripts/aster-security -p test_workflow_cargo_audit.py -v
+          if ($LASTEXITCODE -ne 0) { throw 'Independent audit policy self-tests failed' }
           cargo install cargo-audit --version 0.23.0 --locked
           if ($LASTEXITCODE -ne 0) { throw 'cargo-audit installation failed' }
           # A registry timeout can leave the yanked check incomplete even with exit 0.
@@ -121,6 +123,13 @@ jobs:
             if (!(Test-Path -LiteralPath (Join-Path 'src-tauri' $external))) { throw 'Verified Cemu resource missing' }
             $cfg.bundle.active = $false
             $cfg | ConvertTo-Json -Depth 100 | Set-Content -LiteralPath $path -Encoding utf8NoBOM
+            # Exercise the same std-only verifier used by the build script.
+            # Synthetic PE32 regression tests do not qualify native helpers.
+            $pe32Tests = Join-Path $env:RUNNER_TEMP 'aster-pe32-verify-tests.exe'
+            rustc --edition=2021 --test src-tauri/build-pe32-verify.rs -o "$pe32Tests"
+            if ($LASTEXITCODE -ne 0) { throw 'PE32 verifier regression tests did not compile' }
+            & "$pe32Tests"
+            if ($LASTEXITCODE -ne 0) { throw 'PE32 verifier regression tests failed' }
             python -B -m unittest discover -s .github/scripts/aster-loader -p "test_*.py" -v
             if ($LASTEXITCODE -ne 0) { throw 'Loader diagnostic self-tests failed' }
             # Keep the actual test result. Capture compiler artifact paths from this same invocation.

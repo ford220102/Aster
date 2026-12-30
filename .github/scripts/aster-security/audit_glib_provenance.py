@@ -35,6 +35,30 @@ def plain(path):
     return meta
 
 
+def audit_output_path(output, build_lock, vendors):
+    """Refuse writes into verified source trees, locks, or redirected parents."""
+    output = Path(output).absolute()
+    if '..' in output.parts:
+        raise ValueError("unsafe output path traversal")
+    # Check every existing ancestor before canonicalizing: resolve() alone
+    # would silently follow a symlink/junction into the verified vendor trees.
+    for parent in reversed(output.parents):
+        if not stat.S_ISDIR(plain(parent).st_mode):
+            raise ValueError("non-directory output ancestor")
+    canonical = output.parent.resolve(strict=True) / output.name
+    lock = Path(build_lock).resolve(strict=True)
+    protected = tuple(Path(vendor).resolve(strict=True) for vendor in vendors)
+    if canonical == lock or any(canonical == root or canonical.is_relative_to(root) for root in protected):
+        raise ValueError("audit output cannot replace build lock or vendor files")
+    try:
+        plain(output)
+    except FileNotFoundError:
+        pass
+    else:
+        raise ValueError("audit output already exists")
+    return canonical
+
+
 def verify_vendor(vendor):
     plain(vendor)
     if not vendor.is_dir():
@@ -102,11 +126,12 @@ def main():
     parser.add_argument("--lock", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
+    output_path = audit_output_path(args.output, args.lock, (args.vendor,))
     verify_vendor(args.vendor)
     before = args.lock.read_bytes()
     mirror = audit_lock(before.decode("utf-8"))
     # Exclusive creation: never overwrite build lock or any other existing file.
-    with args.output.open("x", encoding="utf-8", newline="") as output:
+    with output_path.open("x", encoding="utf-8", newline="") as output:
         output.write(mirror)
     if args.lock.read_bytes() != before:
         raise RuntimeError("build lock changed unexpectedly")

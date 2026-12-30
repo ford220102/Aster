@@ -181,26 +181,42 @@ impl CciPart {
         let length = file.metadata().ok()?.len();
         let mut header = [0u8; 32];
         file.read_exact(&mut header).ok()?;
-        if &header[..4] != b"CCIM" || header[28] != 1 || header[29] > 8 || le32(&header, 24)? as usize != Cci::SECTOR { return None; }
+        if &header[..4] != b"CCIM" || le32(&header, 4)? != 32 || header[28] != 1
+            || header[29] > 8 || le32(&header, 24)? as usize != Cci::SECTOR { return None; }
         let size = u64::from_le_bytes(header[8..16].try_into().ok()?);
         let index_at = u64::from_le_bytes(header[16..24].try_into().ok()?);
         let sectors = size / Cci::SECTOR as u64;
         // Eight Xbox DVD layers' worth at most, and an index that fits in the file.
         if size % Cci::SECTOR as u64 != 0 || sectors == 0 || sectors > 8 * 1024 * 1024
-            || index_at.checked_add((sectors + 1) * 4)? > length { return None; }
+            || index_at < 32 || index_at.checked_add((sectors + 1) * 4)? > length { return None; }
         let mut raw = vec![0u8; ((sectors + 1) * 4) as usize];
         file.seek(SeekFrom::Start(index_at)).ok()?;
         file.read_exact(&mut raw).ok()?;
         let index: Vec<u32> = raw.chunks_exact(4).map(|entry| u32::from_le_bytes([entry[0], entry[1], entry[2], entry[3]])).collect();
         let shift = u32::from(header[29]);
-        if (u64::from(*index.last()? & 0x7FFF_FFFF) << shift) != index_at { return None; }
+        // Match xbased's index validation: every block lies between the header
+        // and index, spans at most one sector plus framing, and the sentinel
+        // ends exactly at the index. Also reject impossible zero/raw spans up front.
+        let position = |entry| u64::from(entry & 0x7FFF_FFFFu32) << shift;
+        if position(*index.first()?) < 32 || position(*index.last()?) != index_at { return None; }
+        for pair in index.windows(2) {
+            let start = position(pair[0]);
+            let end = position(pair[1]);
+            let span = end.checked_sub(start)?;
+            if end > index_at || span == 0 || span > (Cci::SECTOR + 4) as u64 { return None; }
+            if pair[0] & 0x8000_0000 == 0 {
+                if span != Cci::SECTOR as u64 { return None; }
+            } else if span < 2 { return None; }
+        }
         Some(Self { file, first, sectors, index, shift })
     }
 
     fn sector(&mut self, sector: u64) -> Option<Vec<u8>> {
-        let entry = *self.index.get(sector as usize)?;
+        if sector >= self.sectors { return None; }
+        let sector = usize::try_from(sector).ok()?;
+        let entry = *self.index.get(sector)?;
         let start = u64::from(entry & 0x7FFF_FFFF) << self.shift;
-        let end = u64::from(*self.index.get(sector as usize + 1)? & 0x7FFF_FFFF) << self.shift;
+        let end = u64::from(*self.index.get(sector + 1)? & 0x7FFF_FFFF) << self.shift;
         let span = usize::try_from(end.checked_sub(start)?).ok()?;
         if span == 0 || span > Cci::SECTOR + 4 { return None; }
         let mut stored = vec![0; span];
@@ -210,7 +226,11 @@ impl CciPart {
             return (span == Cci::SECTOR).then_some(stored);
         }
         let padding = usize::from(stored[0]);
-        let block = stored.get(1..span.checked_sub(padding)?)?;
+        // Padding serves only to align the next block and must consist of zero bytes.
+        if padding >= (1usize << self.shift) { return None; }
+        let end = span.checked_sub(padding)?;
+        if end <= 1 || stored[end..].iter().any(|&byte| byte != 0) { return None; }
+        let block = stored.get(1..end)?;
         let sector = lz4_block(block, Cci::SECTOR)?;
         (sector.len() == Cci::SECTOR).then_some(sector)
     }
@@ -727,7 +747,7 @@ mod tests {
         let path = folder.join("Game.cci");
         let good = raw_cci(1, 2);
         let mut cases: Vec<Vec<u8>> = vec![Vec::new(), b"CCIM".to_vec(), good[..good.len() - 1].to_vec()];
-        for (at, value) in [(28, 2u8), (29, 9), (25, 0), (8, 1), (15, 0xFF), (23, 0xFF)] {
+        for (at, value) in [(4, 31u8), (4, 33), (28, 2), (29, 9), (25, 0), (8, 1), (15, 0xFF), (23, 0xFF)] {
             let mut file = good.clone();
             file[at] = value;
             cases.push(file);
@@ -737,13 +757,13 @@ mod tests {
             assert!(Cci::open(&path).is_none(), "case {number}");
             assert!(title(&path).is_none(), "case {number}");
         }
-        // An index that goes backwards, or a raw sector of the wrong size, opens but can't be read.
+        // Malformed indices are rejected even if the damaged sector is never read.
         let index_at = 32 + 2 * 2048;
-        for entry in [0xFFFF_0000u32, 8, 40] {
+        for entry in [0xFFFF_0000u32, 8, 40, 32, 32 + 2048 + 5, index_at as u32] {
             let mut file = good.clone();
             file[index_at + 4..index_at + 8].copy_from_slice(&entry.to_le_bytes());
             fs::write(&path, &file).unwrap();
-            assert!(Cci::open(&path).unwrap().read(0, &mut [0; 16]).is_none(), "entry {entry:x}");
+            assert!(Cci::open(&path).is_none(), "entry {entry:x}");
         }
         for name in ["Game.chd", "Game.iso"] {
             let other = folder.join(name);
@@ -765,6 +785,75 @@ mod tests {
         }
         assert_eq!(find_default_xbe(&directory), None);
         assert_eq!(find_default_xbe(&[]), None);
+    }
+
+    #[test]
+    fn cci_header_index_and_padding_follow_xbased_bounds() {
+        let folder = std::env::temp_dir().join(format!("aster-cci-structure-{}", std::process::id()));
+        fs::create_dir_all(&folder).unwrap();
+        let path = folder.join("Game.cci");
+        let data = [0xA5; 2048];
+        let zero = [vec![0x1F, 0x00, 0x01, 0x00], vec![255; 7], vec![238, 0x50, 0, 0, 0, 0, 0]].concat();
+        // A syntactically valid CCI header with one compressed block and chosen alignment.
+        let framed = |block: &[u8], shift: u8, extra_padding: usize| {
+            let alignment = 1usize << shift;
+            let start = 32usize.div_ceil(alignment) * alignment;
+            let padding = (alignment - (block.len() + 1) % alignment) % alignment + extra_padding;
+            let mut file = vec![0u8; start];
+            file.push(padding as u8);
+            file.extend_from_slice(block);
+            file.resize(file.len() + padding, 0);
+            let end = file.len();
+            file.extend_from_slice(&((start >> shift) as u32 | 0x8000_0000).to_le_bytes());
+            file.extend_from_slice(&((end >> shift) as u32).to_le_bytes());
+            file[..4].copy_from_slice(b"CCIM");
+            file[4..8].copy_from_slice(&32u32.to_le_bytes());
+            file[8..16].copy_from_slice(&2048u64.to_le_bytes());
+            file[16..24].copy_from_slice(&(end as u64).to_le_bytes());
+            file[24..28].copy_from_slice(&2048u32.to_le_bytes());
+            file[28] = 1; file[29] = shift;
+            file
+        };
+        for shift in 0..=8 {
+            let file = framed(&zero, shift, 0);
+            fs::write(&path, file).unwrap();
+            let mut part = CciPart::open(&path, 0).unwrap();
+            assert_eq!(part.sector(0).as_deref(), Some(&[0u8; 2048][..]), "shift {shift}");
+            assert!(part.sector(1).is_none());
+            assert!(part.sector(u64::MAX).is_none());
+        }
+        let good = framed(&zero, 2, 0);
+        let mut bad = good.clone();
+        bad[16..24].copy_from_slice(&16u64.to_le_bytes());
+        fs::write(&path, bad).unwrap();
+        assert!(CciPart::open(&path, 0).is_none(), "index overlaps header");
+        let index_at = u64::from_le_bytes(good[16..24].try_into().unwrap()) as usize;
+        let mut bad = good.clone();
+        bad[index_at..index_at + 4].copy_from_slice(&(0x8000_0000u32 | 7).to_le_bytes());
+        fs::write(&path, bad).unwrap();
+        assert!(CciPart::open(&path, 0).is_none(), "block overlaps header");
+        // Extra alignment-sized padding would still decode the same output, but is not framing.
+        let extra = framed(&zero, 2, 4);
+        fs::write(&path, extra).unwrap();
+        assert!(CciPart::open(&path, 0).unwrap().sector(0).is_none());
+        let mut bad = good.clone();
+        if bad[32] == 0 {
+            bad = framed(&zero, 3, 0);
+        }
+        let index_at = u64::from_le_bytes(bad[16..24].try_into().unwrap()) as usize;
+        assert!(bad[32] > 0);
+        bad[index_at - 1] = 0xFF;
+        fs::write(&path, bad).unwrap();
+        assert!(CciPart::open(&path, 0).unwrap().sector(0).is_none(), "nonzero pad");
+        // LZ4 literals alone can represent 2048 bytes but expand beyond the xbased span bound.
+        let mut literal = vec![0xF0];
+        literal.extend([255; 7]);
+        literal.push(248); // 15 + 7 * 255 + 248 = 2048
+        literal.extend(data);
+        assert_eq!(lz4_block(&literal, 2048).as_deref(), Some(data.as_slice()));
+        fs::write(&path, framed(&literal, 2, 0)).unwrap();
+        assert!(CciPart::open(&path, 0).is_none(), "expanded LZ4 block cannot be played by xbased");
+        let _ = fs::remove_dir_all(&folder);
     }
 
     #[test]
