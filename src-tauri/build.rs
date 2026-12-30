@@ -66,8 +66,11 @@ fn game_library_32() {
         pe32verify::verify_x86_pe32(to, to == dll.as_path());
         true
     };
-    if !build(&dll, &["-shared", "in-game/shared.c", "in-game/direct3d11.c", "in-game/direct3d9.c", "in-game/direct3d8.c", "in-game/screen.c"])
-        || !build(&exe, &["-municode", "-mwindows", "in-game/enter_32.c"]) {
+    // Independently check both outputs, even if the first helper was missing.
+    // Avoid short-circuit evaluation concealing a failing second helper build.
+    let dll_ok = build(&dll, &["-shared", "in-game/shared.c", "in-game/direct3d11.c", "in-game/direct3d9.c", "in-game/direct3d8.c", "in-game/screen.c"]);
+    let exe_ok = build(&exe, &["-municode", "-mwindows", "in-game/enter_32.c"]);
+    if !dll_ok || !exe_ok {
         println!("cargo:warning=32-bit compiler {compiler} unavailable: non-release source QA will contain EMPTY 32-bit helper placeholders; not qualified for MSI/EXE");
         for file in [&dll, &exe] { std::fs::write(file, []).expect("game library placeholder"); }
     }
