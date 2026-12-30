@@ -39,7 +39,7 @@ jobs:
             'src/asterApi.ts' = '327536bf3714f4125a3ddd1b47ce22c33bb49530'
             'src/components/ControlCenterWidgets.tsx' = '19fcc0e9096149b209ba4bfc4124dc7535aa1a45'
             'src/components/controlCenterNews.ts' = '7542f3441369fb8a65b993e6d9906099666c250a'
-            'src/components/newsIssue69Selection.test.mjs' = '45eb050fa65092a3bcb50bd548f40440df7a52f7'
+            'src/components/newsIssue69Selection.test.mjs' = 'a49180ca3d595e3fbaa3f920a7a0bfb47db2b9fb'
             'src/controlCenterHandover.test.mjs' = 'fc238de3db75626f5524ea31ca5f5f1dcf317cec'
             'src/controlCenterWindow.ts' = '756fb8af4b0d4f92de0e1bc21510c9d41dda0c19'
             'src/discordGuildVoiceFollow.test.mjs' = '5c958988491e14bd9fabf559b92cf1de9a9dcd70'
