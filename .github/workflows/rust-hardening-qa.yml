@@ -1,4 +1,4 @@
-name: Rust hardening qualification
+name: Rust and candidate qualification (no release)
 on:
   push:
     branches:
@@ -10,28 +10,68 @@ jobs:
   windows-rust:
     runs-on: windows-latest
     timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        include:
+          - candidate: upstream-main
+            ref: f863e7802bb8102e8f3b1ffec287c282fc81af00
+          - candidate: rust-hardening
+            ref: a7773ddb139aef575d41deddf2264f2def036d7d
+          - candidate: discord-75
+            ref: add339023f5af3584b70d9458f7b3cfb2c086866
+          - candidate: steam-74
+            ref: 49bff7b93a198b4262cdfa93874ccfacbfa70945
+          - candidate: multi-pad-78
+            ref: c73e6ae2972188d37fbc5f6869fd9b8330c1b971
+    name: ${{ matrix.candidate }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ matrix.ref }}
+          persist-credentials: false
       - uses: actions/setup-node@v4
         with:
-          node-version: '22'
-      - name: Toolchain
+          node-version: '24'
+      - name: Confirm candidate and toolchain
+        shell: pwsh
         run: |
+          if ((git rev-parse HEAD) -ne '${{ matrix.ref }}') { throw 'Unexpected commit' }
           rustup show
           rustup component add clippy
       - name: Install locked frontend dependencies
         run: npm ci
       - name: Frontend build
         run: npm run build
+      - name: Node regression tests
+        run: node --test
+      - name: Prepare unit-test-only Tauri config (not a release)
+        shell: pwsh
+        run: |
+          $path = 'src-tauri/tauri.conf.json'
+          $cfg = Get-Content -Raw -LiteralPath $path | ConvertFrom-Json -AsHashtable
+          $external = '../../work/package-resources/CemuReady-2.6'
+          if (-not $cfg.bundle.resources.Contains($external)) { throw 'Expected packaging resource mapping changed' }
+          if (Test-Path -LiteralPath (Join-Path 'src-tauri' $external)) { throw 'Unexpected external packaging tree; review before testing' }
+          $cfg.bundle.resources.Remove($external)
+          $cfg.bundle.active = $false
+          $cfg | ConvertTo-Json -Depth 100 | Set-Content -LiteralPath $path -Encoding utf8NoBOM
+          Write-Host 'Unit tests only: excluded external Cemu packaging resource, disabled bundling; full installer is not qualified.'
+          git diff --stat
       - name: Rust test suite (Windows)
         run: cargo test --locked --manifest-path src-tauri/Cargo.toml
       - name: Rust Clippy
+        if: matrix.candidate == 'rust-hardening'
         run: cargo clippy --locked --manifest-path src-tauri/Cargo.toml --all-targets
   dependency-audit:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: a7773ddb139aef575d41deddf2264f2def036d7d
+          persist-credentials: false
       - name: RustSec audit tool
         run: cargo install cargo-audit --locked
       - name: Audit locked Rust dependencies
