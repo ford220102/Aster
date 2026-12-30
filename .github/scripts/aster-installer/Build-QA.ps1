@@ -6,11 +6,15 @@ if ($env:GITHUB_ACTIONS -cne 'true' -or $env:RUNNER_OS -cne 'Windows' -or
     $env:GITHUB_SHA -cnotmatch '^[a-f0-9]{40}$' -or $env:GITHUB_RUN_ID -notmatch '^\d+$' -or $env:GITHUB_RUN_ATTEMPT -notmatch '^\d+$' -or
     $env:SOURCE_QUALIFIED_SHA -cne $env:GITHUB_SHA -or $env:SOURCE_NODE_TESTS -cne '577' -or $env:SOURCE_RUST_PASSED -cne '2352' -or $env:SOURCE_RUST_IGNORED -cne '45' -or
     $env:SOURCE_AUDIT_RESULT -cne 'success' -or $env:SOURCE_CEMU_RESULT -cne 'success' -or $env:SOURCE_RUST_RESULT -cne 'success' -or $env:SOURCE_COMPILER_RESULT -cne 'success') { throw 'Missing actual same-commit source QA admission' }
-$root = (Get-Location).Path
-if ((git rev-parse HEAD) -cne $env:GITHUB_SHA -or $LASTEXITCODE -ne 0 -or (git status --porcelain --untracked-files=no)) { throw 'Unexpected checkout or tracked edits' }
-$cfgPath = Join-Path $root 'src-tauri/tauri.conf.json'
-$cfg = Get-Content -LiteralPath $cfgPath -Raw | ConvertFrom-Json -AsHashtable
-if (!$cfg.bundle.active -or @($cfg.bundle.targets).Count -ne 1 -or $cfg.bundle.targets[0] -cne 'msi' -or $cfg.bundle.createUpdaterArtifacts -ne $false -or !$cfg.bundle.resources.Contains('../../work/package-resources/CemuReady-2.6') -or !$cfg.bundle.resources.Contains('resources/aster-ffmpeg.exe')) { throw 'Unexpected full MSI packaging configuration' }
+$sourceRoot = (Get-Location).Path
+if ($sourceRoot -cne $env:GITHUB_WORKSPACE -or (git rev-parse HEAD) -cne $env:GITHUB_SHA -or $LASTEXITCODE -ne 0) { throw 'Unexpected qualified source checkout' }
+$metadataReceipt = Join-Path $env:RUNNER_TEMP ("aster-source-metadata-" + $env:GITHUB_RUN_ID + "-" + $env:GITHUB_RUN_ATTEMPT + ".json")
+if (!(Test-Path -LiteralPath $metadataReceipt -PathType Leaf)) { throw 'Missing actual source QA metadata receipt' }
+$receiptItem = Get-Item -LiteralPath $metadataReceipt -Force
+if ($receiptItem.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'Unexpected source receipt link' }
+$sourceMetadata = Get-Content -LiteralPath $metadataReceipt -Raw | ConvertFrom-Json
+if ($sourceMetadata.commit -cne $env:GITHUB_SHA -or $sourceMetadata.tree -cne (git rev-parse 'HEAD^{tree}') -or $LASTEXITCODE -ne 0) { throw 'Source receipt identity mismatch' }
+$sourceReceiptHash = (Get-FileHash -LiteralPath $metadataReceipt -Algorithm SHA256).Hash
 foreach ($name in @('TAURI_SIGNING_PRIVATE_KEY','TAURI_SIGNING_PRIVATE_KEY_PATH','TAURI_SIGNING_PRIVATE_KEY_PASSWORD')) {
     if ([Environment]::GetEnvironmentVariable($name)) { throw 'Signing credentials forbidden in unsigned QA' }
 }
@@ -53,6 +57,19 @@ function Run-Logged([string]$program, [string[]]$arguments, [string]$logName) {
     & $program @arguments 2>&1 | Tee-Object -FilePath (Join-Path $logs $logName) | Out-Host
     if ($LASTEXITCODE -ne 0) { throw "$program failed ($LASTEXITCODE), see $logName" }
 }
+# Never build from the possibly mutated source-test checkout; use committed bytes.
+if ($env:GIT_LFS_SKIP_SMUDGE -cne '1') { throw 'LFS download disabled gate required' }
+$checkout = Join-Path $work 'checkout'
+if (Test-Path -LiteralPath $checkout) { throw 'Unexpected existing packaging checkout' }
+Run-Logged 'git' @('-c','core.longpaths=true','worktree','add','--detach',$checkout,$env:GITHUB_SHA) 'fresh-checkout.log'
+Set-Location -LiteralPath $checkout
+$root = (Get-Location).Path
+if ((Get-Item -LiteralPath $root -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'Unexpected packaging checkout link' }
+Run-Logged 'python' @('-B','.github/scripts/aster-installer/verify_checkout.py','clean','--root',$root,'--sha',$env:GITHUB_SHA) 'fresh-clean.log'
+$cfgPath = Join-Path $root 'src-tauri/tauri.conf.json'
+$cfg = Get-Content -LiteralPath $cfgPath -Raw | ConvertFrom-Json -AsHashtable
+if (!$cfg.bundle.active -or @($cfg.bundle.targets).Count -ne 1 -or $cfg.bundle.targets[0] -cne 'msi' -or $cfg.bundle.createUpdaterArtifacts -ne $false -or !$cfg.bundle.resources.Contains('../../work/package-resources/CemuReady-2.6') -or !$cfg.bundle.resources.Contains('resources/aster-ffmpeg.exe')) { throw 'Unexpected full MSI packaging configuration' }
+
 $rustc = (rustc --version)
 if ($LASTEXITCODE -ne 0 -or $rustc -cne $env:SOURCE_RUSTC) { throw 'Rust differs from qualified source' }
 $version = (Get-Content -LiteralPath 'package.json' -Raw | ConvertFrom-Json).version
@@ -62,7 +79,12 @@ $lockBefore = @{
     npm = (Get-FileHash -LiteralPath 'package-lock.json' -Algorithm SHA256).Hash
     tauri = (Get-FileHash -LiteralPath $cfgPath -Algorithm SHA256).Hash
 }
-# Existing source job already verified the exact official installer and staged all five Cemu resources.
+# Reinstall the exact locked frontend in the fresh checkout, never copy source-test outputs.
+Run-Logged 'npm.cmd' @('ci','--ignore-scripts','--no-audit','--no-fund') 'fresh-npm-ci.log'
+Run-Logged 'python' @('-B','.github/scripts/aster-installer/verify_checkout.py','clean','--root',$root,'--sha',$env:GITHUB_SHA) 'fresh-npm-clean.log'
+$drive = [IO.DriveInfo]::new([IO.Path]::GetPathRoot($work))
+if ($drive.AvailableFreeSpace -lt 10GB) { throw ('Insufficient isolated runner disk after fresh checkout/npm: ' + $drive.AvailableFreeSpace) }
+# Existing source job verified the exact official installer; stage fresh private Cemu resources.
 $installer = Join-Path $env:RUNNER_TEMP 'aster-1.3.6-pinned-setup.exe'
 $cemuDest = [IO.Path]::GetFullPath((Join-Path $root 'src-tauri/../../work/package-resources/CemuReady-2.6'))
 Run-Logged 'python' @('-B','.github/scripts/cemu-resource/stage_cemu.py','--installer',$installer,'--destination',$cemuDest,'--manifest','src-tauri/cemu-ready-resource.json','--notice','src-tauri/resources/CemuReady-NOTICE.txt') 'cemu-recheck.json'
@@ -111,6 +133,10 @@ try {
 } finally {
     Run-Logged 'python' @('-B','.github/scripts/cemu-resource/stage_ffmpeg.py','--restore','--destination',$ffmpeg) 'ffmpeg-restore.log'
 }
+# Only source-QA-identical non-runtime generated docs/schema may be restored,
+# and only in the fresh worktree, after the actual release build and LFS restoration.
+if ((Get-FileHash -LiteralPath $metadataReceipt -Algorithm SHA256).Hash -cne $sourceReceiptHash) { throw 'Source metadata receipt changed during packaging' }
+Run-Logged 'python' @('-B','.github/scripts/aster-installer/verify_checkout.py','compare-restore','--root',$root,'--sha',$env:GITHUB_SHA,'--receipt',$metadataReceipt) 'fresh-final-checkout.log'
 if ((Get-FileHash -LiteralPath 'src-tauri/Cargo.lock' -Algorithm SHA256).Hash -cne $lockBefore.cargo -or
     (Get-FileHash -LiteralPath 'package-lock.json' -Algorithm SHA256).Hash -cne $lockBefore.npm -or
     (Get-FileHash -LiteralPath $cfgPath -Algorithm SHA256).Hash -cne $lockBefore.tauri -or
@@ -118,6 +144,7 @@ if ((Get-FileHash -LiteralPath 'src-tauri/Cargo.lock' -Algorithm SHA256).Hash -c
 $report = @{
     status='QA_PACKAGING_VERIFIED_UNSIGNED'; source_version=$version; source_commit=$env:GITHUB_SHA; tree=(git rev-parse 'HEAD^{tree}'); run_id=$env:GITHUB_RUN_ID; run_attempt=$env:GITHUB_RUN_ATTEMPT; runner_image=$env:ImageVersion; rustc=$rustc; lockfiles=$lockBefore; llvm_mingw_sha256=$llvmSha;
     node_passed=[int]$env:SOURCE_NODE_TESTS; rust_passed=[int]$env:SOURCE_RUST_PASSED; rust_ignored=[int]$env:SOURCE_RUST_IGNORED; authenticode='NotSigned (QA only)'; raw_msi_for_wrapper_transform_only=$true; cemu_msi_files=5; x86_libraries_embedded=$true; ffmpeg_sha256=$proof.sha256; lfs_fetched=$false; source_build_scratch_cleaned=$sourceScratchCleaned;
+    fresh_exact_commit_worktree=$true; source_metadata_receipt_sha256=$sourceReceiptHash; package_tracked_clean=$true;
     installation_tested=$false; upgrade_tested=$false; uninstall_tested=$false; rollback_tested=$false; native_gui_tested=$false; deployment_ready=$false
 }
 $report | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath (Join-Path $artifacts 'qualification.json') -Encoding utf8NoBOM
@@ -130,6 +157,8 @@ are not actual installation, upgrade, rollback, live GUI/controllers or Authenti
 deployment_ready=false.
 '@ | Set-Content -LiteralPath (Join-Path $artifacts 'READ-ME-QA-ONLY.txt') -Encoding utf8NoBOM
 Copy-Item -LiteralPath (Join-Path $logs 'ffmpeg-stage.json') -Destination (Join-Path $artifacts 'ffmpeg-source-evidence.json')
+Copy-Item -LiteralPath $metadataReceipt -Destination (Join-Path $artifacts 'source-metadata-receipt.json')
+Copy-Item -LiteralPath (Join-Path $logs 'fresh-final-checkout.log') -Destination (Join-Path $artifacts 'package-checkout-evidence.log')
 Get-ChildItem -LiteralPath $artifacts -File | Sort-Object Name | ForEach-Object {
     ((Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant() + '  ' + $_.Name)
 } | Set-Content -LiteralPath (Join-Path $artifacts 'SHA256SUMS') -Encoding ascii

@@ -173,6 +173,8 @@ jobs:
         shell: pwsh
         run: |
           if ($env:ASTER_REQUIRE_32BIT -cne '1' -or !(Test-Path -LiteralPath $env:ASTER_CC_32 -PathType Leaf)) { throw 'Real x86 compiler required for source build' }
+          python -B .github/scripts/aster-installer/verify_checkout.py clean --root "$env:GITHUB_WORKSPACE" --sha "$env:GITHUB_SHA"
+          if ($LASTEXITCODE -ne 0) { throw 'Pre-Rust tracked checkout qualification failed' }
           $path = 'src-tauri/tauri.conf.json'
           $original = [System.IO.File]::ReadAllText((Resolve-Path $path).Path)
           $cfg = $original | ConvertFrom-Json -AsHashtable
@@ -239,6 +241,9 @@ jobs:
             git restore -- $path
             if ((git status --porcelain -- $path)) { throw 'Installer config not restored' }
           }
+          $metadataReceipt = Join-Path $env:RUNNER_TEMP ("aster-source-metadata-" + $env:GITHUB_RUN_ID + "-" + $env:GITHUB_RUN_ATTEMPT + ".json")
+          python -B .github/scripts/aster-installer/verify_checkout.py capture --root "$env:GITHUB_WORKSPACE" --sha "$env:GITHUB_SHA" --receipt "$metadataReceipt"
+          if ($LASTEXITCODE -ne 0) { throw 'Post-Rust tracked source metadata qualification failed' }
       - name: Build and verify unsigned MSI and wrapper EXE (no install or release)
         id: package
         if: ${{ success() && steps.frontend.conclusion == 'success' && steps.audit.conclusion == 'success' && steps.cemu.conclusion == 'success' && steps.compiler.conclusion == 'success' && steps.rust.conclusion == 'success' }}
