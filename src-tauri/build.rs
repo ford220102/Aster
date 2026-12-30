@@ -59,10 +59,7 @@ fn game_library_32() {
             Err(error) if error.kind() == std::io::ErrorKind::NotFound && !required => return false,
             Err(error) => panic!("required 32-bit compiler {compiler} could not build {}: {error}", to.display()),
         }
-        let size = std::fs::metadata(to)
-            .unwrap_or_else(|error| panic!("missing 32-bit build output {}: {error}", to.display()))
-            .len();
-        assert!(size > 0, "32-bit build output {} is empty", to.display());
+        verify_x86_pe32(to, to == dll);
         true
     };
     if !build(&dll, &["-shared", "in-game/shared.c", "in-game/direct3d11.c", "in-game/direct3d9.c", "in-game/direct3d8.c", "in-game/screen.c"])
@@ -70,6 +67,29 @@ fn game_library_32() {
         println!("cargo:warning=32-bit compiler {compiler} unavailable: non-release source QA will contain EMPTY 32-bit helper placeholders; not qualified for MSI/EXE");
         for file in [&dll, &exe] { std::fs::write(file, []).expect("game library placeholder"); }
     }
+}
+
+
+/// Release gate: the file must be a genuine 32-bit x86 Windows PE image,
+/// not an empty placeholder or an x64 executable with the expected filename.
+/// This verifies the structural header; actual Windows execution is a separate QA gate.
+fn verify_x86_pe32(path: &std::path::Path, is_dll: bool) {
+    let bytes = std::fs::read(path)
+        .unwrap_or_else(|error| panic!("cannot read 32-bit output {}: {error}", path.display()));
+    assert!(bytes.len() >= 0x40 && &bytes[..2] == b"MZ",
+        "32-bit output {} has no DOS/PE header", path.display());
+    let offset = u32::from_le_bytes(bytes[0x3c..0x40].try_into().unwrap()) as usize;
+    let end = offset.checked_add(26)
+        .expect("32-bit PE header offset overflow");
+    assert!(end <= bytes.len() && &bytes[offset..offset + 4] == b"PE\0\0",
+        "32-bit output {} has no PE signature", path.display());
+    let machine = u16::from_le_bytes(bytes[offset + 4..offset + 6].try_into().unwrap());
+    assert_eq!(machine, 0x014c, "32-bit output {} is not x86", path.display());
+    let characteristics = u16::from_le_bytes(bytes[offset + 22..offset + 24].try_into().unwrap());
+    assert_eq!(characteristics & 0x2000 != 0, is_dll,
+        "32-bit output {} has the wrong DLL/EXE type", path.display());
+    let optional = u16::from_le_bytes(bytes[offset + 24..offset + 26].try_into().unwrap());
+    assert_eq!(optional, 0x010b, "32-bit output {} is not PE32", path.display());
 }
 
 /// A library loaded into games (display-lock, in-game), built as its own DLL and embedded in aster.exe,
