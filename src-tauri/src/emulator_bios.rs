@@ -584,16 +584,39 @@ fn scummvm_in(target: &crate::emulators::BiosTarget, root: &Path) -> Option<Path
     use crate::emulators::rom_discovery::plain_path;
     let [flag, core, rom] = target.arguments.as_slice() else { return None; };
     if flag != "-L" || rom != "{rom}" { return None; }
-    let exe = root.join("retroarch.exe");
-    let expected = root.join("cores/scummvm_libretro.dll");
-    if Path::new(&target.executable) != exe.as_path() || root.join(core) != expected
-        || target.core.as_deref().map(Path::new) != Some(expected.as_path())
-        || !root.ancestors().all(plain_path) || !plain_path(&root.join("cores"))
-        || ![exe, expected, root.join(".aster-package"), root.join("retroarch.cfg")].iter()
-            .all(|path| plain_path(path) && path.is_file()) { return None; }
-    if target.bios_folder.as_deref().is_some_and(|p| Path::new(p) != root.join("system").as_path()) { return None; }
+    // Resolve the managed directory and each supplied file separately, refusing any
+    // reparse ancestor before following it. This accepts the same real path written in
+    // short or long Windows form, not a different executable/core outside the package.
+    let plain_local = |path: &Path| {
+        if !local_syntax(path) || path.components().any(|part| matches!(part, Component::ParentDir))
+            || !path.ancestors().filter(|part| !part.as_os_str().is_empty()).all(plain_path) { return None; }
+        local(path.to_str()?)
+    };
+    let original_root = root;
+    let root = plain_local(root).filter(|path| path.is_dir())?;
+    let exe = plain_local(&root.join("retroarch.exe")).filter(|path| path.is_file())?;
+    let expected = plain_local(&root.join("cores/scummvm_libretro.dll")).filter(|path| path.is_file())?;
+    if plain_local(Path::new(&target.executable)).as_ref() != Some(&exe)
+        || plain_local(&original_root.join(core)).as_ref() != Some(&expected)
+        || target.core.as_deref().and_then(|path| plain_local(Path::new(path))).as_ref() != Some(&expected)
+        || ![root.join(".aster-package"), root.join("retroarch.cfg")].iter()
+            .all(|path| plain_local(path).is_some_and(|path| path.is_file())) { return None; }
+    if let Some(raw) = target.bios_folder.as_deref() {
+        let path = Path::new(raw);
+        if !local_syntax(path) || path.components().any(|part| matches!(part, Component::ParentDir))
+            || plain_local(path.parent()?).as_ref() != Some(&root)
+            || path.file_name()? != "system" || (path.exists() && plain_local(path).as_ref() != Some(&root.join("system"))) { return None; }
+    }
     let (system, _) = retroarch_firmware_folder(&target.executable, None, &BiosContext::default())?;
-    (system == root.join("system")).then_some(system)
+    // A configured existing system directory may not be a junction, even if it happens to
+    // resolve back into the managed folder. A missing default directory is allowed.
+    let directory = root.join("system");
+    let directory = match fs::symlink_metadata(&directory) {
+        Ok(meta) if meta.is_dir() => plain_local(&directory)?,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => directory,
+        _ => return None,
+    };
+    (system == directory).then_some(system)
 }
 
 fn core_rules(executable: &str, context: &BiosContext) -> Option<Vec<Rule>> {
@@ -2621,7 +2644,7 @@ mod tests {
         };
         assert!(scummvm_in(&target, &fixture.0).is_none());
         fixture.write(".aster-package", b"fixture");
-        assert_eq!(scummvm_in(&target, &fixture.0), Some(fixture.0.join("system")));
+        assert_eq!(scummvm_in(&target, &fixture.0), Some(PathBuf::from(crate::library::real_path(fixture.0.to_str().unwrap())).join("system")));
         assert!(scummvm_in(&target, &fixture.0.join("another")).is_none());
         target.arguments.push("--appendconfig=custom.cfg".into());
         assert!(scummvm_in(&target, &fixture.0).is_none());
@@ -2761,7 +2784,7 @@ mod tests {
             assert_eq!(status.need, Need::Optional);
             assert_eq!(
                 status.folder.as_deref(),
-                executable.parent().unwrap().to_str()
+                Some(crate::library::real_path(executable.parent().unwrap().to_str().unwrap()).as_str())
             );
             assert!(!status.firmware_via_emulator);
             assert_eq!(status.requirements.len(), 1);

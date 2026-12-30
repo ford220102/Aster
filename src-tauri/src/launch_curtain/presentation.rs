@@ -177,7 +177,7 @@ impl PanelBlack {
     }
 }
 
-pub(crate) struct Host(HWND);
+pub(crate) struct Host(HWND, RECT);
 impl Host {
     pub(crate) fn window(&self) -> HWND { self.0 }
 
@@ -215,23 +215,30 @@ impl Host {
             if window.is_null() {
                 return None;
             }
-            Some(Self(window))
+            let host = Self(window, screen);
+            // Win32 can adjust a top-level window's creation bounds. The projected
+            // input/thumbnail geometry is in the requested physical-pixel rectangle;
+            // a different host rectangle cannot safely present it. Reapply without
+            // activation or z-order changes, and fail closed if Windows refuses it.
+            host.fit(false).then_some(host)
+        }
+    }
+
+    fn fit(&self, show: bool) -> bool {
+        let Some((w, h)) = size(self.1) else { return false };
+        let mut actual = RECT::default();
+        unsafe {
+            let flags = SWP_NOACTIVATE | SWP_NOOWNERZORDER | if show { SWP_SHOWWINDOW } else { SWP_NOZORDER };
+            SetWindowPos(self.0, if show { HWND_TOPMOST } else { null_mut() },
+                self.1.left, self.1.top, w, h, flags) != 0
+                && GetWindowRect(self.0, &mut actual) != 0 && edges(actual) == edges(self.1)
         }
     }
 
     pub(crate) fn show(&self, alpha: u8) -> bool {
         unsafe {
             SetLayeredWindowAttributes(self.0, 0, alpha, LWA_ALPHA) != 0
-                && (IsWindowVisible(self.0) != 0
-                    || SetWindowPos(
-                        self.0,
-                        HWND_TOPMOST,
-                        0,
-                        0,
-                        0,
-                        0,
-                        SWP_SHOWWINDOW | SWP_NOACTIVATE | SWP_NOOWNERZORDER | SWP_NOMOVE | SWP_NOSIZE,
-                    ) != 0)
+                && (IsWindowVisible(self.0) != 0 || self.fit(true))
         }
     }
 }

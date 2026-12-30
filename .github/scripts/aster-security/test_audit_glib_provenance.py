@@ -43,6 +43,25 @@ class ProvenanceTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     verify_vendor(copy)
 
+    def test_standalone_mirror_obeys_same_output_guard(self):
+        import subprocess
+        import sys
+        script = ROOT / ".github/scripts/aster-security/audit_glib_provenance.py"
+        base = [sys.executable, "-B", str(script), "--vendor", str(VENDOR), "--lock", str(LOCK), "--output"]
+        before = LOCK.read_bytes()
+        forbidden = VENDOR / "qa-unexpected-mirror.lock"
+        self.assertFalse(forbidden.exists())
+        run = subprocess.run(base + [str(forbidden)], capture_output=True, text=True)
+        self.assertNotEqual(run.returncode, 0)
+        self.assertIn("cannot replace build lock or vendor files", run.stderr)
+        self.assertFalse(forbidden.exists())
+        with tempfile.TemporaryDirectory() as td:
+            output = Path(td) / "mirror.lock"
+            run = subprocess.run(base + [str(output)], capture_output=True, text=True)
+            self.assertEqual(run.returncode, 0, run.stderr)
+            self.assertEqual(output.read_bytes(), audit_lock(before.decode("utf-8")).encode("utf-8"))
+        self.assertEqual(LOCK.read_bytes(), before)
+
     def test_unexpected_vendor_path_rejected(self):
         with tempfile.TemporaryDirectory() as td:
             copy = Path(td) / "glib"

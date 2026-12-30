@@ -192,6 +192,8 @@ windows-sys = { version = "0.60", features = [
 # Original crates.io checksum and exact MIT-licensed source provenance recorded in vendor/glib-0.18.5/ASTER-BACKPORT.md.
 # This source repair does NOT change the published advisory's affected version range.
 glib = { path = "vendor/glib-0.18.5" }
+# Remove unmaintained paste procedural macro from the exact lofty 0.25.5 source.
+lofty = { path = "vendor/lofty-0.25.5" }
 # Upstream merged PR #3: ringbuf >=0.5.2; pinned until a new released librqbit-utp is available.
 librqbit-utp = { git = "https://github.com/ikatson/librqbit-utp", rev = "06e1c53c8df6edb2830d6aab64a6d4bed8479908" }
 # WebView2 can dispatch DestroyWindow from inside a new view constructor.

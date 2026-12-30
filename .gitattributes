@@ -3,3 +3,6 @@ src-tauri/resources/aster-ffmpeg.exe filter=lfs diff=lfs merge=lfs -text
 
 # Preserve official GLib crate provenance byte-for-byte, also on Windows checkouts.
 src-tauri/vendor/glib-0.18.5/** -text
+
+# Preserve exact Lofty upstream source and local correction on Windows checkouts.
+src-tauri/vendor/lofty-0.25.5/** -text

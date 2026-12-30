@@ -145,9 +145,16 @@ pub fn path_key(path: &str) -> String {
     path.to_string()
 }
 
+/// Compare independently supplied existing paths in their actual filesystem spelling.
+/// Keep `path_key` lexical: its hashes identify already saved game cards. Canonicalizing
+/// only at comparison boundaries fixes Windows 8.3 aliases without changing persisted IDs.
+pub(crate) fn resolved_path_key(path: &str) -> String {
+    if Path::new(path).is_absolute() { path_key(&crate::library::real_path(path)) } else { path_key(path) }
+}
+
 pub fn path_in_folder(path: &str, folder: &str) -> bool {
-    let folder = path_key(folder);
-    let path = path_key(path);
+    let folder = resolved_path_key(folder);
+    let path = resolved_path_key(path);
     path == folder || path.strip_prefix(&folder).is_some_and(|suffix| {
         folder.ends_with(std::path::MAIN_SEPARATOR) || suffix.starts_with(std::path::MAIN_SEPARATOR)
     })

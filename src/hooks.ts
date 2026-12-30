@@ -77,65 +77,86 @@ export function useScrollFocus(
   // Before paint: the frame that first shows the new focus is also the first frame of the move.
   useLayoutEffect(() => {
     const box = ref.current;
-    if (!enabled || (box?.ownerDocument ?? document).documentElement.hasAttribute("data-pointer-navigation")) {
-      if (box && axis === "y" && retarget) stopGridScroll(box);
-      return;
-    }
-    const el = box?.querySelector<HTMLElement>(".is-focused");
-    if (!box || !el) return;
-    const arrived = lastPage.current !== page;
-    lastPage.current = page;
-    const tracking = axis === "y" && retarget;
-    const reduced = arrived || matchMedia("(prefers-reduced-motion: reduce)").matches;
-    if (axis === "y" && el.closest("[data-top-action-scroll]") && el.closest(".setup-scroll-viewport") === box) {
-      if (tracking) scrollGridTo(box, 0, navigationScrollBehavior(reduced));
-      else if (box.scrollTop) box.scrollTo({ top: 0, behavior: arrived ? "instant" : "smooth" });
-      return;
-    }
-    const firstAlignment = lastBox.current !== box;
-    lastBox.current = box;
-    const b = box.getBoundingClientRect();
-    const e = el.getBoundingClientRect();
-    // The first row of a page brings the page to its very top, and the last row to its very
-    // bottom, so a header, a hero or the content after the last row is never left cut off.
-    if (axis === "y" && box.scrollHeight > box.clientHeight + 1) {
-      const edge = verticalEdge(box, e);
-      if (edge) {
-        const top = edge === "top" ? 0 : box.scrollHeight - box.clientHeight;
-        if (tracking) scrollGridTo(box, top, navigationScrollBehavior(reduced));
-        else if (Math.abs(box.scrollTop - top) > 1) box.scrollTo({ top, behavior: navigationScrollBehavior(reduced, axis) });
+    if (!box) return;
+    const alignSelection = (resized = false) => {
+      if (!enabled || (box?.ownerDocument ?? document).documentElement.hasAttribute("data-pointer-navigation")) {
+        if (box && axis === "y" && retarget) stopGridScroll(box);
         return;
       }
-    }
-    // The focused tile is usually scaled up (and may still be animating): measure it as laid
-    // out, without its transform, so every move lands on the same position and never corrects
-    // itself a few pixels later.
-    const layoutSize = axis === "y" ? el.offsetHeight : el.offsetWidth;
-    const shownSize = axis === "y" ? e.height : e.width;
-    const shownStart = axis === "y" ? e.top : e.left;
-    const [start, size] = layoutSize > 0 ? [shownStart + (shownSize - layoutSize) / 2, layoutSize] : [shownStart, shownSize];
-    const [boxStart, boxSize, scroll] = axis === "y" ? [b.top, b.height, box.scrollTop] : [b.left, b.width, box.scrollLeft];
-    const projected = tracking ? scrollGridTarget(box) : scroll;
-    const offset = start - boxStart + scroll - projected;
-    const pad = boxSize * 0.18;
-    let target: number | null = null;
-    if (align === "start") {
-      const styles = getComputedStyle(box);
-      const inset = Number.parseFloat(axis === "x" ? styles.scrollPaddingLeft : styles.scrollPaddingTop) || 0;
-      target = projected + offset - inset;
-    } else if (align === "center") target = projected + offset - (boxSize - size) / 2;
-    else if (offset < pad) target = projected + offset - pad;
-    else if (offset + size > boxSize - pad) target = projected + offset + size - boxSize + pad;
-    if (target === null) return;
-    const behavior = reduced || (align === "start" && firstAlignment) ? "instant"
-      : navigationScrollBehavior(reduced, axis);
-    if (tracking) return scrollGridTo(box, target, behavior);
-    // Scroll-only rails keep their native pointer behavior and retarget during single presses.
-    if (axis === "x" && behavior === "smooth" && getComputedStyle(box).scrollSnapType === "none") {
-      return glideScroll(box, target);
-    }
-    stopGlide(box);
-    box.scrollTo({ [axis === "y" ? "top" : "left"]: Math.max(0, target), behavior });
+      const el = box?.querySelector<HTMLElement>(".is-focused");
+      if (!box || !el) return;
+      const arrived = lastPage.current !== page;
+      if (resized) stopGlide(box);
+      lastPage.current = page;
+      const tracking = axis === "y" && retarget;
+      const reduced = resized || arrived || matchMedia("(prefers-reduced-motion: reduce)").matches;
+      if (axis === "y" && el.closest("[data-top-action-scroll]") && el.closest(".setup-scroll-viewport") === box) {
+        if (tracking) scrollGridTo(box, 0, navigationScrollBehavior(reduced));
+        else if (box.scrollTop) box.scrollTo({ top: 0, behavior: resized || arrived ? "instant" : "smooth" });
+        return;
+      }
+      const firstAlignment = lastBox.current !== box;
+      lastBox.current = box;
+      const b = box.getBoundingClientRect();
+      const e = el.getBoundingClientRect();
+      // The first row of a page brings the page to its very top, and the last row to its very
+      // bottom, so a header, a hero or the content after the last row is never left cut off.
+      if (axis === "y" && box.scrollHeight > box.clientHeight + 1) {
+        const edge = verticalEdge(box, e);
+        if (edge) {
+          const top = edge === "top" ? 0 : box.scrollHeight - box.clientHeight;
+          if (tracking) scrollGridTo(box, top, navigationScrollBehavior(reduced));
+          else if (Math.abs(box.scrollTop - top) > 1) box.scrollTo({ top, behavior: navigationScrollBehavior(reduced, axis) });
+          return;
+        }
+      }
+      // The focused tile is usually scaled up (and may still be animating): measure it as laid
+      // out, without its transform, so every move lands on the same position and never corrects
+      // itself a few pixels later.
+      const layoutSize = axis === "y" ? el.offsetHeight : el.offsetWidth;
+      const shownSize = axis === "y" ? e.height : e.width;
+      const shownStart = axis === "y" ? e.top : e.left;
+      const [start, size] = layoutSize > 0 ? [shownStart + (shownSize - layoutSize) / 2, layoutSize] : [shownStart, shownSize];
+      const [boxStart, boxSize, scroll] = axis === "y" ? [b.top, b.height, box.scrollTop] : [b.left, b.width, box.scrollLeft];
+      const projected = tracking ? scrollGridTarget(box) : scroll;
+      const offset = start - boxStart + scroll - projected;
+      const pad = boxSize * 0.18;
+      let target: number | null = null;
+      if (align === "start") {
+        const styles = getComputedStyle(box);
+        const inset = Number.parseFloat(axis === "x" ? styles.scrollPaddingLeft : styles.scrollPaddingTop) || 0;
+        target = projected + offset - inset;
+      } else if (align === "center") target = projected + offset - (boxSize - size) / 2;
+      else if (offset < pad) target = projected + offset - pad;
+      else if (offset + size > boxSize - pad) target = projected + offset + size - boxSize + pad;
+      if (target === null) return;
+      const behavior = reduced || (align === "start" && firstAlignment) ? "instant"
+        : navigationScrollBehavior(reduced, axis);
+      if (tracking) return scrollGridTo(box, target, behavior);
+      // Scroll-only rails keep their native pointer behavior and retarget during single presses.
+      if (axis === "x" && behavior === "smooth" && getComputedStyle(box).scrollSnapType === "none") {
+        return glideScroll(box, target);
+      }
+      stopGlide(box);
+      box.scrollTo({ [axis === "y" ? "top" : "left"]: Math.max(0, target), behavior });
+    };
+    alignSelection();
+    if (!enabled) return;
+    // Resolution/DPI changes need not change the selection. Re-align the same item on
+    // real layout size changes, without responding to scroll or transform animation.
+    const focused = box.querySelector<HTMLElement>(".is-focused");
+    const dimensions = () => [box.clientWidth, box.clientHeight, focused?.offsetWidth ?? 0, focused?.offsetHeight ?? 0];
+    let previous = dimensions();
+    const observer = new ResizeObserver(() => {
+      const next = dimensions();
+      if (next.every((value, i) => value === previous[i])) return;
+      previous = next;
+      if (!next[0] || !next[1]) return;
+      alignSelection(true);
+    });
+    observer.observe(box);
+    if (focused) observer.observe(focused);
+    return () => observer.disconnect();
   }, [ref, dep, axis, align, enabled, retarget, page]);
 }
 

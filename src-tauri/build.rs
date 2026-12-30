@@ -1,4 +1,8 @@
+#[path = "build-pe32-verify.rs"]
+mod pe32verify;
+
 fn main() {
+    println!("cargo:rerun-if-changed=build-pe32-verify.rs");
     let dir = "vendor/kodi-bitstream";
     println!("cargo:rerun-if-changed={dir}");
     cc::Build::new()
@@ -30,27 +34,24 @@ fn main() {
     }
 }
 
-/// The same library for 32-bit games, and the small 32-bit program that has Windows bring it in. Aster itself is 64-bit:
-/// a compiler of its own makes them. Without one Aster is built all the same, and leaves 32-bit games as they are.
+/// The same library and entry program for 32-bit games. Windows release builds
+/// require both verified images; debug source QA may lack the cross compiler.
 fn game_library_32() {
-    println!("cargo:rerun-if-changed=in-game/enter_32.c");
-    println!("cargo:rerun-if-changed=in-game/direct3d8.c");
+    for file in ["in-game/enter_32.c", "in-game/direct3d8.c"] {
+        println!("cargo:rerun-if-changed={file}");
+    }
     println!("cargo:rerun-if-env-changed=ASTER_CC_32");
+    println!("cargo:rerun-if-env-changed=ASTER_REQUIRE_32BIT");
     let out = std::path::PathBuf::from(std::env::var("OUT_DIR").expect("OUT_DIR"));
-    let (dll, exe) = (out.join("aster_in_game_32.dll"), out.join("aster_in_game_32.exe"));
     let compiler = std::env::var("ASTER_CC_32").unwrap_or_else(|_| "i686-w64-mingw32-clang".into());
-    let build = |to: &std::path::Path, what: &[&str]| {
-        let done = std::process::Command::new(&compiler)
-            .args(["-std=c11", "-O2", "-DUNICODE", "-D_UNICODE", "-static", "-s", "-Wl,--kill-at", "-Wl,--no-insert-timestamp"])
-            .args(what).arg("-o").arg(to).args(["-luser32", "-lkernel32"]).status();
-        // One that is there and fails is a mistake in the source; one that is not there is only another PC.
-        assert!(done.as_ref().is_err() || done.as_ref().is_ok_and(|done| done.success()), "{} failed to build", to.display());
-        done.is_ok()
-    };
-    if !build(&dll, &["-shared", "in-game/shared.c", "in-game/direct3d11.c", "in-game/direct3d9.c", "in-game/direct3d8.c", "in-game/screen.c"])
-        || !build(&exe, &["-municode", "-mwindows", "in-game/enter_32.c"]) {
-        println!("cargo:warning={compiler} is not here: Aster is built without its library for 32-bit games");
-        for file in [&dll, &exe] { std::fs::write(file, []).expect("game library placeholder"); }
+    let target_os = std::env::var("CARGO_CFG_TARGET_OS").expect("Cargo target OS");
+    let profile = std::env::var("PROFILE").expect("Cargo build profile");
+    let required = pe32verify::required(&target_os, &profile,
+        std::env::var("ASTER_REQUIRE_32BIT").as_deref().unwrap_or(""));
+    let complete = pe32verify::build_helpers(&out, &compiler, required)
+        .unwrap_or_else(|error| panic!("32-bit helper qualification failed: {error}"));
+    if !complete {
+        println!("cargo:warning=32-bit compiler {compiler} unavailable: non-release source QA contains EMPTY 32-bit helper placeholders; not qualified for MSI/EXE");
     }
 }
 

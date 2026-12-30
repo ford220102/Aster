@@ -4673,3 +4673,6 @@ pub fn run() {
             }
         });
 }
+
+#[cfg(test)]
+mod lofty_native_regression;

@@ -1,0 +1,1020 @@
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -79,9 +79,6 @@
+ 
+ [dependencies.ogg_pager]
+ version = "0.8.0"
+-
+-[dependencies.paste]
+-version = "1.0.15"
+ 
+ [dependencies.serde]
+ version = "1.0"
+--- a/Cargo.toml.orig
++++ b/Cargo.toml.orig
+@@ -25,7 +25,6 @@
+ # OGG Vorbis/Opus
+ ogg_pager     = { workspace = true }
+ # Key maps
+-paste         = "1.0.15"
+ 
+ [features]
+ default                   = ["id3v2_compression_support"]
+--- a/src/ape/tag/mod.rs
++++ b/src/ape/tag/mod.rs
+@@ -25,36 +25,34 @@
+ use lofty_attr::tag;
+ 
+ macro_rules! impl_accessor {
+-	($($name:ident => $($key:literal)|+;)+) => {
+-		paste::paste! {
+-			$(
+-				fn $name(&self) -> Option<Cow<'_, str>> {
+-					$(
+-						if let Some(i) = self.get($key) {
+-							if let ItemValue::Text(val) = i.value() {
+-								return Some(Cow::Borrowed(val));
+-							}
++	($($name:ident, $set:ident, $remove:ident => $($key:literal)|+;)+) => {
++		$(
++			fn $name(&self) -> Option<Cow<'_, str>> {
++				$(
++					if let Some(i) = self.get($key) {
++						if let ItemValue::Text(val) = i.value() {
++							return Some(Cow::Borrowed(val));
+ 						}
+-					)+
+-
+-					None
+-				}
+-
+-				fn [<set_ $name>](&mut self, value: String) {
+-					self.insert(ApeItem {
+-						read_only: false,
+-						key: String::from(crate::tag::item::first_key!($($key)|*)),
+-						value: ItemValue::Text(value)
+-					})
+-				}
+-
+-				fn [<remove_ $name>](&mut self) {
+-					$(
+-						self.remove($key);
+-					)+
+-				}
+-			)+
+-		}
++					}
++				)+
++
++				None
++			}
++
++			fn $set(&mut self, value: String) {
++				self.insert(ApeItem {
++					read_only: false,
++					key: String::from(crate::tag::item::first_key!($($key)|*)),
++					value: ItemValue::Text(value)
++				})
++			}
++
++			fn $remove(&mut self) {
++				$(
++					self.remove($key);
++				)+
++			}
++		)+
+ 	}
+ }
+ 
+@@ -346,11 +344,11 @@
+ 
+ impl Accessor for ApeTag {
+ 	impl_accessor!(
+-		artist  => "Artist";
+-		title   => "Title";
+-		album   => "Album";
+-		genre   => "GENRE";
+-		comment => "Comment";
++		artist, set_artist, remove_artist => "Artist";
++		title, set_title, remove_title => "Title";
++		album, set_album, remove_album => "Album";
++		genre, set_genre, remove_genre => "GENRE";
++		comment, set_comment, remove_comment => "Comment";
+ 	);
+ 
+ 	fn track(&self) -> Option<u32> {
+--- a/src/id3/v1/tag.rs
++++ b/src/id3/v1/tag.rs
+@@ -15,26 +15,24 @@
+ use lofty_attr::tag;
+ 
+ macro_rules! impl_accessor {
+-	($($name:ident,)+) => {
+-		paste::paste! {
+-			$(
+-				fn $name(&self) -> Option<Cow<'_, str>> {
+-					if let Some(item) = self.$name.as_deref() {
+-						return Some(Cow::Borrowed(item));
+-					}
+-
+-					None
++	($($name:ident, $set:ident, $remove:ident,)+) => {
++		$(
++			fn $name(&self) -> Option<Cow<'_, str>> {
++				if let Some(item) = self.$name.as_deref() {
++					return Some(Cow::Borrowed(item));
+ 				}
+ 
+-				fn [<set_ $name>](&mut self, value: String) {
+-					self.$name = Some(value)
+-				}
+-
+-				fn [<remove_ $name>](&mut self) {
+-					self.$name = None
+-				}
+-			)+
+-		}
++				None
++			}
++
++			fn $set(&mut self, value: String) {
++				self.$name = Some(value)
++			}
++
++			fn $remove(&mut self) {
++				self.$name = None
++			}
++		)+
+ 	}
+ }
+ 
+@@ -133,7 +131,7 @@
+ }
+ 
+ impl Accessor for Id3v1Tag {
+-	impl_accessor!(title, artist, album,);
++	impl_accessor!(title, set_title, remove_title, artist, set_artist, remove_artist, album, set_album, remove_album,);
+ 
+ 	fn genre(&self) -> Option<Cow<'_, str>> {
+ 		if let Some(g) = self.genre {
+--- a/src/id3/v2/tag.rs
++++ b/src/id3/v2/tag.rs
+@@ -48,29 +48,27 @@
+ }
+ 
+ macro_rules! impl_accessor {
+-	($($name:ident => $id:literal;)+) => {
+-		paste::paste! {
+-			$(
+-				fn $name(&self) -> Option<Cow<'_, str>> {
+-					if let Some(value) = self.get_text(&[<$name:upper _ID>]) {
+-						return Some(remove_separators_from_frame_text(value, self.original_version));
+-					}
+-
+-					None
++	($($name:ident, $set:ident, $remove:ident => $id:ident;)+) => {
++		$(
++			fn $name(&self) -> Option<Cow<'_, str>> {
++				if let Some(value) = self.get_text(&$id) {
++					return Some(remove_separators_from_frame_text(value, self.original_version));
+ 				}
+ 
+-				fn [<set_ $name>](&mut self, value: String) {
+-					self.insert(new_text_frame(
+-						[<$name:upper _ID>],
+-						value,
+-					));
+-				}
+-
+-				fn [<remove_ $name>](&mut self) {
+-					let _ = self.remove(&[<$name:upper _ID>]);
+-				}
+-			)+
+-		}
++				None
++			}
++
++			fn $set(&mut self, value: String) {
++				self.insert(new_text_frame(
++					$id,
++					value,
++				));
++			}
++
++			fn $remove(&mut self) {
++				let _ = self.remove(&$id);
++			}
++		)+
+ 	}
+ }
+ 
+@@ -389,9 +387,9 @@
+ 
+ impl Accessor for Id3v2Tag {
+ 	impl_accessor!(
+-		title  => "TIT2";
+-		artist => "TPE1";
+-		album  => "TALB";
++		title, set_title, remove_title => TITLE_ID;
++		artist, set_artist, remove_artist => ARTIST_ID;
++		album, set_album, remove_album => ALBUM_ID;
+ 	);
+ 
+ 	fn track(&self) -> Option<u32> {
+--- a/src/id3/v2/tag/tests.rs
++++ b/src/id3/v2/tag/tests.rs
+@@ -1581,37 +1581,35 @@
+ 
+ macro_rules! popm_tests {
+ 		(
+-			$($tagger_name:ident => $(($tagger_value:expr, $mapped_value:literal)),+);* $(;)?
++			$($tagger_name:ident, $test_name:ident => $(($tagger_value:expr, $mapped_value:literal)),+);* $(;)?
+ 		) => {
+-			paste::paste! {
++			$(
++			#[test]
++			fn $test_name() {
+ 				$(
+-				#[test]
+-				fn [<popm_ $tagger_name>]() {
+-					$(
+-					let popularimeter = Popularimeter::$tagger_name($tagger_value, 0);
+-					let frame = PopularimeterFrame::from(popularimeter);
+-					assert_eq!(frame.rating, $mapped_value, "Expected {} to map to {}", stringify!($tagger_value), $mapped_value);
+-					)+
+-				}
+-				)*
++				let popularimeter = Popularimeter::$tagger_name($tagger_value, 0);
++				let frame = PopularimeterFrame::from(popularimeter);
++				assert_eq!(frame.rating, $mapped_value, "Expected {} to map to {}", stringify!($tagger_value), $mapped_value);
++				)+
+ 			}
++			)*
+ 		}
+ 	}
+ 
+ popm_tests! {
+-	musicbee =>
++	musicbee, popm_musicbee =>
+ 	(StarRating::One, 1),
+ 	(StarRating::Two, 64),
+ 	(StarRating::Three, 128),
+ 	(StarRating::Four, 196),
+ 	(StarRating::Five, 255);
+-	windows_media_player =>
++	windows_media_player, popm_windows_media_player =>
+ 	(StarRating::One, 1),
+ 	(StarRating::Two, 64),
+ 	(StarRating::Three, 128),
+ 	(StarRating::Four, 196),
+ 	(StarRating::Five, 255);
+-	picard =>
++	picard, popm_picard =>
+ 	(StarRating::One, 51),
+ 	(StarRating::Two, 102),
+ 	(StarRating::Three, 153),
+--- a/src/id3/v2/util/synchsafe.rs
++++ b/src/id3/v2/util/synchsafe.rs
+@@ -378,45 +378,43 @@
+ 	use std::io::{Cursor, Read};
+ 	macro_rules! synchsafe_integer_tests {
+ 		(
+-			$($int:ty => {
++			$($int:ty, $synch:ident, $unsynch:ident, $widen:ident => {
+ 				synch: $original:literal, $new:literal;
+ 				unsynch: $original_unsync:literal, $new_unsynch:literal;
+ 				widen: $original_widen:literal, $new_widen:literal;
+ 			});+
+ 		) => {
+ 			$(
+-				paste::paste! {
+-					#[test_log::test]
+-					fn [<$int _synch>]() {
+-						assert_eq!($original.synch().unwrap(), $new);
+-					}
+-
+-					#[test_log::test]
+-					fn [<$int _unsynch>]() {
+-						assert_eq!($original_unsync.unsynch(), $new_unsynch);
+-					}
+-
+-					#[test_log::test]
+-					fn [<$int _widen>]() {
+-						assert_eq!($original_widen.widening_synch(), $new_widen);
+-					}
++				#[test_log::test]
++				fn $synch() {
++					assert_eq!($original.synch().unwrap(), $new);
++				}
++
++				#[test_log::test]
++				fn $unsynch() {
++					assert_eq!($original_unsync.unsynch(), $new_unsynch);
++				}
++
++				#[test_log::test]
++				fn $widen() {
++					assert_eq!($original_widen.widening_synch(), $new_widen);
+ 				}
+ 			)+
+ 		};
+ 	}
+ 
+ 	synchsafe_integer_tests! {
+-		u8 => {
++		u8, u8_synch, u8_unsynch, u8_widen => {
+ 			synch:   0x7F_u8, 0x7F_u8;
+ 			unsynch: 0x7F_u8, 0x7F_u8;
+ 			widen:   0xFF_u8, 0x017F_u16;
+ 		};
+-		u16 => {
++		u16, u16_synch, u16_unsynch, u16_widen => {
+ 			synch:   0x3FFF_u16, 0x7F7F_u16;
+ 			unsynch: 0x7F7F_u16, 0x3FFF_u16;
+ 			widen:   0xFFFF_u16, 0x0003_7F7F_u32;
+ 		};
+-		u32 => {
++		u32, u32_synch, u32_unsynch, u32_widen => {
+ 			synch:   0xFFF_FFFF_u32, 0x7F7F_7F7F_u32;
+ 			unsynch: 0x7F7F_7F7F_u32, 0xFFF_FFFF_u32;
+ 			widen:   0xFFFF_FFFF_u32, 0x000F_7F7F_7F7F_u64;
+--- a/src/iff/wav/tag/mod.rs
++++ b/src/iff/wav/tag/mod.rs
+@@ -21,22 +21,20 @@
+ use lofty_attr::tag;
+ 
+ macro_rules! impl_accessor {
+-	($($name:ident => $key:literal;)+) => {
+-		paste::paste! {
+-			$(
+-				fn $name(&self) -> Option<Cow<'_, str>> {
+-					self.get($key).map(Cow::Borrowed)
+-				}
+-
+-				fn [<set_ $name>](&mut self, value: String) {
+-					self.insert(String::from($key), value)
+-				}
+-
+-				fn [<remove_ $name>](&mut self) {
+-					let _ = self.remove($key);
+-				}
+-			)+
+-		}
++	($($name:ident, $set:ident, $remove:ident => $key:literal;)+) => {
++		$(
++			fn $name(&self) -> Option<Cow<'_, str>> {
++				self.get($key).map(Cow::Borrowed)
++			}
++
++			fn $set(&mut self, value: String) {
++				self.insert(String::from($key), value)
++			}
++
++			fn $remove(&mut self) {
++				let _ = self.remove($key);
++			}
++		)+
+ 	}
+ }
+ 
+@@ -128,11 +126,11 @@
+ 
+ impl Accessor for RiffInfoList {
+ 	impl_accessor!(
+-		artist  => "IART";
+-		title   => "INAM";
+-		album   => "IPRD";
+-		genre   => "IGNR";
+-		comment => "ICMT";
++		artist, set_artist, remove_artist => "IART";
++		title, set_title, remove_title => "INAM";
++		album, set_album, remove_album => "IPRD";
++		genre, set_genre, remove_genre => "IGNR";
++		comment, set_comment, remove_comment => "ICMT";
+ 	);
+ 
+ 	fn track(&self) -> Option<u32> {
+--- a/src/mp4/ilst/mod.rs
++++ b/src/mp4/ilst/mod.rs
+@@ -45,55 +45,51 @@
+ const DISC_NUMBER: AtomIdent<'_> = AtomIdent::Fourcc(*b"disk");
+ 
+ macro_rules! impl_accessor {
+-	($($name:ident => $const:ident;)+) => {
+-		paste::paste! {
+-			$(
+-				fn $name(&self) -> Option<Cow<'_, str>> {
+-					if let Some(atom) = self.get(&$const) {
+-						if let Some(AtomData::UTF8(val) | AtomData::UTF16(val)) = atom.data().next() {
+-							return Some(Cow::Borrowed(val));
+-						}
++	($($name:ident, $set:ident, $remove:ident => $const:ident;)+) => {
++		$(
++			fn $name(&self) -> Option<Cow<'_, str>> {
++				if let Some(atom) = self.get(&$const) {
++					if let Some(AtomData::UTF8(val) | AtomData::UTF16(val)) = atom.data().next() {
++						return Some(Cow::Borrowed(val));
+ 					}
+-
+-					None
+ 				}
+ 
+-				fn [<set_ $name>](&mut self, value: String) {
+-					self.replace_atom(Atom {
+-						ident: $const,
+-						data: AtomDataStorage::Single(AtomData::UTF8(value)),
+-					})
+-				}
+-
+-				fn [<remove_ $name>](&mut self) {
+-					let _ = self.remove(&$const);
+-				}
+-			)+
+-		}
++				None
++			}
++
++			fn $set(&mut self, value: String) {
++				self.replace_atom(Atom {
++					ident: $const,
++					data: AtomDataStorage::Single(AtomData::UTF8(value)),
++				})
++			}
++
++			fn $remove(&mut self) {
++				let _ = self.remove(&$const);
++			}
++		)+
+ 	}
+ }
+ 
+ macro_rules! impl_flag_accessors {
+-	($($name:ident ($ident:ident)),+ $(,)?) => {
++	($($name:ident, $method:ident ($ident:ident)),+ $(,)?) => {
+ 		$(
+-			paste::paste! {
+-				#[doc = "Whether the `" $ident "` flag atom is set"]
+-				///
+-				/// # Examples
+-				///
+-				/// ```rust
+-				#[doc = "use lofty::mp4::constants::flags::" $name ";"]
+-				/// use lofty::mp4::{AtomIdent, Ilst};
+-				///
+-				/// let mut ilst = Ilst::new();
+-				///
+-				/// // I want to toggle this flag!
+-				#[doc = "ilst.set_flag(" $name ", true);"]
+-				///
+-				#[doc = "assert!(ilst.is_" $name:lower "());"]
+-				pub fn [<is_ $name:lower>](&self) -> bool {
+-					self.get_flag(&constants::flags::$name).unwrap_or(false)
+-				}
++			#[doc = concat!("Whether the `", stringify!($ident), "` flag atom is set")]
++			///
++			/// # Examples
++			///
++			/// ```rust
++			#[doc = concat!("use lofty::mp4::constants::flags::", stringify!($name), ";")]
++			/// use lofty::mp4::{AtomIdent, Ilst};
++			///
++			/// let mut ilst = Ilst::new();
++			///
++			/// // I want to toggle this flag!
++			#[doc = concat!("ilst.set_flag(", stringify!($name), ", true);")]
++			///
++			#[doc = concat!("assert!(ilst.", stringify!($method), "());")]
++			pub fn $method(&self) -> bool {
++				self.get_flag(&constants::flags::$name).unwrap_or(false)
+ 			}
+ 		)+
+ 	};
+@@ -431,11 +427,11 @@
+ 	}
+ 
+ 	impl_flag_accessors!(
+-		PODCAST(pcst),
+-		GAPLESS(pgap),
+-		SHOW_WORK(shwm),
+-		HD_VIDEO(hdvd),
+-		COMPILATION(cpil)
++		PODCAST, is_podcast(pcst),
++		GAPLESS, is_gapless(pgap),
++		SHOW_WORK, is_show_work(shwm),
++		HD_VIDEO, is_hd_video(hdvd),
++		COMPILATION, is_compilation(cpil)
+ 	);
+ 
+ 	/// Returns the parental advisory rating according to the `rtng` atom
+@@ -502,11 +498,11 @@
+ 
+ impl Accessor for Ilst {
+ 	impl_accessor!(
+-		artist  => ARTIST;
+-		title   => TITLE;
+-		album   => ALBUM;
+-		genre   => GENRE;
+-		comment => COMMENT;
++		artist, set_artist, remove_artist => ARTIST;
++		title, set_title, remove_title => TITLE;
++		album, set_album, remove_album => ALBUM;
++		genre, set_genre, remove_genre => GENRE;
++		comment, set_comment, remove_comment => COMMENT;
+ 	);
+ 
+ 	fn track(&self) -> Option<u32> {
+--- a/src/ogg/tag.rs
++++ b/src/ogg/tag.rs
+@@ -28,22 +28,20 @@
+ pub(crate) mod write;
+ 
+ macro_rules! impl_accessor {
+-	($($name:ident => $key:literal;)+) => {
+-		paste::paste! {
+-			$(
+-				fn $name(&self) -> Option<Cow<'_, str>> {
+-					self.get($key).map(Cow::Borrowed)
+-				}
+-
+-				fn [<set_ $name>](&mut self, value: String) {
+-					self.insert(String::from($key), value)
+-				}
+-
+-				fn [<remove_ $name>](&mut self) {
+-					let _ = self.remove($key);
+-				}
+-			)+
+-		}
++	($($name:ident, $set:ident, $remove:ident => $key:literal;)+) => {
++		$(
++			fn $name(&self) -> Option<Cow<'_, str>> {
++				self.get($key).map(Cow::Borrowed)
++			}
++
++			fn $set(&mut self, value: String) {
++				self.insert(String::from($key), value)
++			}
++
++			fn $remove(&mut self) {
++				let _ = self.remove($key);
++			}
++		)+
+ 	}
+ }
+ 
+@@ -336,11 +334,11 @@
+ 
+ impl Accessor for VorbisComments {
+ 	impl_accessor!(
+-		artist  => "ARTIST";
+-		title   => "TITLE";
+-		album   => "ALBUM";
+-		genre   => "GENRE";
+-		comment => "COMMENT";
++		artist, set_artist, remove_artist => "ARTIST";
++		title, set_title, remove_title => "TITLE";
++		album, set_album, remove_album => "ALBUM";
++		genre, set_genre, remove_genre => "GENRE";
++		comment, set_comment, remove_comment => "COMMENT";
+ 	);
+ 
+ 	fn track(&self) -> Option<u32> {
+--- a/src/tag/accessor.rs
++++ b/src/tag/accessor.rs
+@@ -11,25 +11,9 @@
+ // This defines the `Accessor` trait, used to define unified getters/setters for commonly
+ // accessed tag values.
+ //
+-// Usage:
+-//
+-// accessor_trait! {
+-//     [field_name]<type>
+-// }
+-//
+-// * `field_name` is the name of the method to access the field. If a name consists of multiple segments,
+-// such as `track_number`, they should be separated by spaces like so: [track number]<type>.
+-//
+-// * `type` is the return type for `Accessor::field_name`. By default, this type will also be used
+-// in the setter.
+-//
+-// An owned type can also be specified for the setter:
+-//
+-// accessor_trait! {
+-//     field_name<type, owned_type>
+-// }
++// Explicit identifiers avoid a procedural identifier concatenation dependency.
+ macro_rules! accessor_trait {
+-	($([$($name:tt)+] < $($ty:ty),+ >),+ $(,)?) => {
++    ($($get:ident, $set:ident, $remove:ident, $label:literal => $ret:ty, $owned:ty;)+) => {
+ 		/// Provides convenience accessors for metadata fields common across tag formats.
+ 		///
+ 		/// For tag formats supporting multiple values, setter methods **overwrite** existing
+@@ -39,107 +23,84 @@
+ 		/// `Accessor` intentionally exposes only a small set of common tag metadata. Additional standard fields
+ 		/// remain available using [`ItemKey`] through the [`Tag`]'s item APIs.
+ 		pub trait Accessor {
+-			$(
+-				accessor_trait! { @GETTER [$($name)+] $($ty),+ }
++            $(
++                accessor_trait! { @GET_METHOD [$get, $label] Option<$ret> }
++                accessor_trait! { @SET_METHOD [$get, $set, $label] $owned }
++                accessor_trait! { @REMOVE_METHOD [$get, $set, $remove, $label] }
++            )+
++        }
++	};
++	(@GET_METHOD [$get:ident, $label:literal] Option<$ret_ty:ty>) => {
++		#[doc = concat!("Returns the ", $label, ".")]
++		///
++		/// For formats that support multiple definitions of the same item, this will only return the first occurrence.
++		///
++		/// To retrieve all occurrences of an item, use [`Tag::get_items()`] or format-specific
++		/// methods such as [`VorbisComments::get_all()`].
++		///
++		/// # Example
++		///
++		/// ```rust
++		/// use lofty::tag::{Tag, Accessor};
++		///
++		/// # let tag_type = lofty::tag::TagType::Id3v2;
++		/// let mut tag = Tag::new(tag_type);
++		#[doc = concat!("assert_eq!(tag.", stringify!($get), "(), None);")]
++		/// ```
++		fn $get (&self) -> Option<$ret_ty> { None }
++	};
++	(@SET_METHOD [$get:ident, $set:ident, $label:literal] $owned_ty:ty) => {
++		#[doc = concat!("Sets the ", $label, ".")]
++		///
++		/// For formats that support multiple definitions of the same item, this will remove **all**
++		/// existing values, and replace them with `value`.
++		///
++		/// To define multiple values, consider using the format-specific methods.
++		/// For example: [`Tag::push()`] or [`VorbisComments::push()`].
++		///
++		/// # Example
++		///
++		/// ```rust,ignore
++		/// use lofty::tag::{Tag, Accessor};
++		///
++		/// let mut tag = Tag::new(tag_type);
++		#[doc = concat!("tag.", stringify!($set), "(value);")]
++		///
++		#[doc = concat!("assert_eq!(tag.", stringify!($get), "(), Some(value));")]
++		/// ```
++		fn $set (&mut self , _value: $owned_ty) {}
++	};
++	(@REMOVE_METHOD [$get:ident, $set:ident, $remove:ident, $label:literal]) => {
++		#[doc = concat!("Removes the ", $label)]
++		///
++		/// # Example
++		///
++		/// ```rust,ignore
++		/// use lofty::tag::{Tag, Accessor};
++		///
++		/// let mut tag = Tag::new(tag_type);
++		#[doc = concat!("tag.", stringify!($set), "(value);")]
++		///
++		#[doc = concat!("assert_eq!(tag.", stringify!($get), "(), Some(value));")]
++		///
++		#[doc = concat!("tag.", stringify!($remove), "();")]
++		///
++		#[doc = concat!("assert_eq!(tag.", stringify!($get), "(), None);")]
++		/// ```
++		fn $remove (&mut self) {}
++	};
+ 
+-				accessor_trait! { @SETTER [$($name)+] $($ty),+ }
+-
+-				accessor_trait! { @REMOVE [$($name)+] $($ty),+ }
+-			)+
+-		}
+-	};
+-	(@GETTER [$($name:tt)+] $ty:ty $(, $_ty:tt)?) => {
+-		accessor_trait! { @GET_METHOD [$($name)+] Option<$ty> }
+-	};
+-	(@SETTER [$($name:tt)+] $_ty:ty, $owned_ty:tt) => {
+-		accessor_trait! { @SETTER [$($name)+] $owned_ty }
+-	};
+-	(@SETTER [$($name:tt)+] $ty:ty) => {
+-		accessor_trait! { @SET_METHOD  [$($name)+] $ty }
+-	};
+-	(@REMOVE [$($name:tt)+] $_ty:ty, $owned_ty:tt) => {
+-		accessor_trait! { @REMOVE [$($name)+] $owned_ty }
+-	};
+-	(@REMOVE [$($name:tt)+] $ty:ty) => {
+-		accessor_trait! { @REMOVE_METHOD [$($name)+], $ty }
+-	};
+-	(@GET_METHOD [$name:tt $($other:tt)*] Option<$ret_ty:ty>) => {
+-		paste::paste! {
+-			#[doc = "Returns the " $name $(" " $other)* "."]
+-			///
+-			/// For formats that support multiple definitions of the same item, this will only return the first occurrence.
+-			///
+-			/// To retrieve all occurrences of an item, use [`Tag::get_items()`] or format-specific
+-			/// methods such as [`VorbisComments::get_all()`].
+-			///
+-			/// # Example
+-			///
+-			/// ```rust
+-			/// use lofty::tag::{Tag, Accessor};
+-			///
+-			/// # let tag_type = lofty::tag::TagType::Id3v2;
+-			/// let mut tag = Tag::new(tag_type);
+-			#[doc = "assert_eq!(tag." $name $(_ $other)* "(), None);"]
+-			/// ```
+-			fn [<
+-				$name $(_ $other)*
+-			>] (&self) -> Option<$ret_ty> { None }
+-		}
+-	};
+-	(@SET_METHOD [$name:tt $($other:tt)*] $owned_ty:ty) => {
+-		paste::paste! {
+-			#[doc = "Sets the " $name $(" " $other)* "."]
+-			///
+-			/// For formats that support multiple definitions of the same item, this will remove **all**
+-			/// existing values, and replace them with `value`.
+-			///
+-			/// To define multiple values, consider using the format-specific methods.
+-			/// For example: [`Tag::push()`] or [`VorbisComments::push()`].
+-			///
+-			/// # Example
+-			///
+-			/// ```rust,ignore
+-			/// use lofty::tag::{Tag, Accessor};
+-			///
+-			/// let mut tag = Tag::new(tag_type);
+-			#[doc = "tag.set_" $name $(_ $other)* "(value);"]
+-			///
+-			#[doc = "assert_eq!(tag." $name $(_ $other)* "(), Some(value));"]
+-			/// ```
+-			fn [<
+-				set_ $name $(_ $other)*
+-			>] (&mut self , _value: $owned_ty) {}
+-		}
+-	};
+-	(@REMOVE_METHOD [$name:tt $($other:tt)*], $ty:ty) => {
+-		paste::paste! {
+-			#[doc = "Removes the " $name $(" " $other)*]
+-			///
+-			/// # Example
+-			///
+-			/// ```rust,ignore
+-			/// use lofty::tag::{Tag, Accessor};
+-			///
+-			/// let mut tag = Tag::new(tag_type);
+-			#[doc = "tag.set_" $name $(_ $other)* "(value);"]
+-			///
+-			#[doc = "assert_eq!(tag." $name $(_ $other)* "(), Some(value));"]
+-			///
+-			#[doc = "tag.remove_" $name $(_ $other)* "();"]
+-			///
+-			#[doc = "assert_eq!(tag." $name $(_ $other)* "(), None);"]
+-			/// ```
+-			fn [<
+-				remove_ $name $(_ $other)*
+-			>] (&mut self) {}
+-		}
+-	};
+ }
+ 
+ accessor_trait! {
+-	[artist]<Cow<'_, str>, String>, [title      ]<Cow<'_, str>, String>,
+-	[album ]<Cow<'_, str>, String>, [genre      ]<Cow<'_, str>, String>,
+-	[track ]<u32>,                  [track total]<u32>,
+-	[disk  ]<u32>,                  [disk total ]<u32>,
+-	[date  ]<Timestamp>,            [comment    ]<Cow<'_, str>, String>,
++    artist, set_artist, remove_artist, "artist" => Cow<'_, str>, String;
++    title, set_title, remove_title, "title" => Cow<'_, str>, String;
++    album, set_album, remove_album, "album" => Cow<'_, str>, String;
++    genre, set_genre, remove_genre, "genre" => Cow<'_, str>, String;
++    track, set_track, remove_track, "track" => u32, u32;
++    track_total, set_track_total, remove_track_total, "track total" => u32, u32;
++    disk, set_disk, remove_disk, "disk" => u32, u32;
++    disk_total, set_disk_total, remove_disk_total, "disk total" => u32, u32;
++    date, set_date, remove_date, "date" => Timestamp, Timestamp;
++    comment, set_comment, remove_comment, "comment" => Cow<'_, str>, String;
+ }
+--- a/src/tag/item.rs
++++ b/src/tag/item.rs
+@@ -44,40 +44,38 @@
+ 			$($key:literal)|+ => $($variant:ident)|+
+ 		),+ $(,)?
+ 	) => {
+-		paste::paste! {
+-			$(#[$meta])?
+-			#[allow(non_camel_case_types)]
+-			struct $NAME;
+-
+-			$(#[$meta])?
+-			impl $NAME {
+-				const SUPPORTED_KEYS: &'static [ItemKey] = &[
++		$(#[$meta])?
++		#[allow(non_camel_case_types)]
++		struct $NAME;
++
++		$(#[$meta])?
++		impl $NAME {
++			const SUPPORTED_KEYS: &'static [ItemKey] = &[
++				$(
++					$(ItemKey::$variant,)+
++				)+
++			];
++
++			pub(crate) fn get_item_key(&self, key: &str) -> Option<ItemKey> {
++				static INSTANCE: std::sync::LazyLock<HashMap<&'static str, &'static [ItemKey]>> = std::sync::LazyLock::new(|| {
++					let mut map = HashMap::new();
+ 					$(
+-						$(ItemKey::$variant,)+
++						let values: &'static [ItemKey] = &[$(ItemKey::$variant,)+];
++						$(
++							map.insert($key, values);
++						)+
+ 					)+
+-				];
+-
+-				pub(crate) fn get_item_key(&self, key: &str) -> Option<ItemKey> {
+-					static INSTANCE: std::sync::LazyLock<HashMap<&'static str, &'static [ItemKey]>> = std::sync::LazyLock::new(|| {
+-						let mut map = HashMap::new();
+-						$(
+-							let values: &'static [ItemKey] = &[$(ItemKey::$variant,)+];
+-							$(
+-								map.insert($key, values);
+-							)+
+-						)+
+-						map
+-					});
+-					INSTANCE.iter().find(|(k, _)| k.eq_ignore_ascii_case(key)).map(|(_, v)| v[0])
+-				}
+-
+-				pub(crate) fn get_key(&self, item_key: ItemKey) -> Option<&'static str> {
+-					match item_key {
+-						$(
+-							$(ItemKey::$variant)|+ => Some(first_key!($($key)|*)),
+-						)+
+-						_ => None
+-					}
++					map
++				});
++				INSTANCE.iter().find(|(k, _)| k.eq_ignore_ascii_case(key)).map(|(_, v)| v[0])
++			}
++
++			pub(crate) fn get_key(&self, item_key: ItemKey) -> Option<&'static str> {
++				match item_key {
++					$(
++						$(ItemKey::$variant)|+ => Some(first_key!($($key)|*)),
++					)+
++					_ => None
+ 				}
+ 			}
+ 		}
+@@ -471,24 +469,22 @@
+ 
+ macro_rules! keys_of_type {
+ 	(@generate $variant_ty:ident [$d:tt] $($tokens:tt)*) => {{
+-		paste::paste! {
+-			macro_rules! keys_of_type_inner {
+-				([$d($d items:expr,)*] @[<$variant_ty>] $d variant:ident $d($d remaining:tt)*) => {
+-					keys_of_type_inner!([$d($d items,)* ItemKey::$d variant,] $d($d remaining)*)
+-				};
+-				([$d($d items:expr,)*] @$d _variant_ty:ident $d _variant:ident $d($d remaining:tt)*) => {
+-					keys_of_type_inner!([$d($d items,)*] $d($d remaining)*)
+-				};
+-				([$d($d items:expr,)*] $d _variant:ident $d($d remaining:tt)*) => {
+-					keys_of_type_inner!([$d($d items,)*] $d($d remaining)*)
+-				};
+-				([$d($d items:expr,)*]) => {
+-					&[$d($d items,)*]
+-				};
+-			}
+-
+-			keys_of_type_inner!([] $($tokens)*)
++		macro_rules! keys_of_type_inner {
++			([$d($d items:expr,)*] @$variant_ty $d variant:ident $d($d remaining:tt)*) => {
++				keys_of_type_inner!([$d($d items,)* ItemKey::$d variant,] $d($d remaining)*)
++			};
++			([$d($d items:expr,)*] @$d _variant_ty:ident $d _variant:ident $d($d remaining:tt)*) => {
++				keys_of_type_inner!([$d($d items,)*] $d($d remaining)*)
++			};
++			([$d($d items:expr,)*] $d _variant:ident $d($d remaining:tt)*) => {
++				keys_of_type_inner!([$d($d items,)*] $d($d remaining)*)
++			};
++			([$d($d items:expr,)*]) => {
++				&[$d($d items,)*]
++			};
+ 		}
++
++		keys_of_type_inner!([] $($tokens)*)
+ 	}};
+ 	(@$variant_ty:ident $($tokens:tt)*) => {
+ 		keys_of_type!(@generate $variant_ty [$] $($tokens)*)
+--- a/src/tag/mod.rs
++++ b/src/tag/mod.rs
+@@ -31,26 +31,24 @@
+ pub use tag_type::{TagSupport, TagType};
+ 
+ macro_rules! impl_accessor {
+-	($($item_key:ident => $name:tt),+) => {
+-		paste::paste! {
+-			$(
+-				fn $name(&self) -> Option<Cow<'_, str>> {
+-					if let Some(ItemValue::Text(txt)) = self.get(ItemKey::$item_key).map(TagItem::value) {
+-						return Some(Cow::Borrowed(txt))
+-					}
+-
+-					None
++	($($item_key:ident => $name:ident, $set:ident, $remove:ident),+) => {
++		$(
++			fn $name(&self) -> Option<Cow<'_, str>> {
++				if let Some(ItemValue::Text(txt)) = self.get(ItemKey::$item_key).map(TagItem::value) {
++					return Some(Cow::Borrowed(txt))
+ 				}
+ 
+-				fn [<set_ $name>](&mut self, value: String) {
+-					self.insert(TagItem::new(ItemKey::$item_key, ItemValue::Text(value)));
+-				}
+-
+-				fn [<remove_ $name>](&mut self) {
+-					self.retain(|i| i.item_key != ItemKey::$item_key)
+-				}
+-			)+
+-		}
++				None
++			}
++
++			fn $set(&mut self, value: String) {
++				self.insert(TagItem::new(ItemKey::$item_key, ItemValue::Text(value)));
++			}
++
++			fn $remove(&mut self) {
++				self.retain(|i| i.item_key != ItemKey::$item_key)
++			}
++		)+
+ 	}
+ }
+ 
+@@ -130,11 +128,11 @@
+ 
+ impl Accessor for Tag {
+ 	impl_accessor!(
+-		TrackArtist => artist,
+-		TrackTitle  => title,
+-		AlbumTitle  => album,
+-		Genre       => genre,
+-		Comment     => comment
++		TrackArtist => artist, set_artist, remove_artist,
++		TrackTitle  => title, set_title, remove_title,
++		AlbumTitle  => album, set_album, remove_album,
++		Genre       => genre, set_genre, remove_genre,
++		Comment     => comment, set_comment, remove_comment
+ 	);
+ 
+ 	fn track(&self) -> Option<u32> {
+@@ -726,7 +724,7 @@
+ }
+ 
+ macro_rules! companion_tags {
+-	($($tag_ty:ident => $concrete_ty:ty),* $(,)?) => {
++	($($tag_ty:ident, $method:ident => $concrete_ty:ty),* $(,)?) => {
+ 		const _: () = {
+ 			match TagType::Ape {
+ 				$(TagType::$tag_ty => {}),*
+@@ -743,26 +741,24 @@
+ 		}
+ 
+ 		impl CompanionTag {
+-			paste::paste! {
+-				$(
+-				pub(crate) fn [<$tag_ty:snake>](self) -> Option<$concrete_ty> {
+-					match self {
+-						Self::$tag_ty(tag) => Some(tag),
+-						_ => None,
+-					}
++			$(
++			pub(crate) fn $method(self) -> Option<$concrete_ty> {
++				match self {
++					Self::$tag_ty(tag) => Some(tag),
++					_ => None,
+ 				}
+-				)*
+-			}
++			}
++			)*
+ 		}
+ 	}
+ }
+ 
+ companion_tags! {
+-	Ape => crate::ape::tag::ApeTag,
+-	Id3v2 => crate::id3::v2::Id3v2Tag,
+-	Mp4Ilst => crate::mp4::ilst::Ilst,
+-	VorbisComments => crate::ogg::tag::VorbisComments,
+-	RiffInfo => crate::iff::wav::tag::RiffInfoList,
++	Ape, ape => crate::ape::tag::ApeTag,
++	Id3v2, id3v2 => crate::id3::v2::Id3v2Tag,
++	Mp4Ilst, mp4_ilst => crate::mp4::ilst::Ilst,
++	VorbisComments, vorbis_comments => crate::ogg::tag::VorbisComments,
++	RiffInfo, riff_info => crate::iff::wav::tag::RiffInfoList,
+ 	// TODO: Retain AIFF text comments
+-	// AiffText => crate::iff::aiff::tag::AiffTextChunks,
+-}
++	// AiffText, aiff_text => crate::iff::aiff::tag::AiffTextChunks,
++}

@@ -2006,14 +2006,27 @@ mod tests {
     fn the_own_screen_of_a_game_is_remembered_until_it_goes_wrong() {
         // A book of an older Aster has none, and one without is written as before.
         let mut book: Book = serde_json::from_str(r#"{"on":true,"known":["steam:1"]}"#).unwrap();
-        assert!(book.own.is_empty() && !serde_json::to_string(&book).unwrap().contains("own"));
+        assert!(book.own.is_empty());
+        // Match JSON keys, not substrings: the older "known" key also contains "own".
+        let empty = serde_json::to_value(&book).unwrap();
+        assert_eq!(empty, serde_json::json!({"on":true,"known":["steam:1"]}));
+        assert!(empty.get("own").is_none());
         book.own.insert("steam:1".into(), [1920, 1080, 60]);
         book.own.insert("steam:2".into(), [640, 480, 60]);
-        let again: Book = serde_json::from_str(&serde_json::to_string(&book).unwrap()).unwrap();
+        let written = serde_json::to_string(&book).unwrap();
+        let recorded: serde_json::Value = serde_json::from_str(&written).unwrap();
+        assert_eq!(recorded.get("own"), Some(&serde_json::json!({
+            "steam:1":[1920,1080,60], "steam:2":[640,480,60]
+        })));
+        let again: Book = serde_json::from_str(&written).unwrap();
         assert_eq!(again, book);
         book.unkeep("steam:1");
+        assert!(!book.own.contains_key("steam:1") && book.own.contains_key("steam:2"));
         book.leave("steam:2");
         assert!(book.own.is_empty() && book.unkept.contains("steam:1") && book.out.contains("steam:2"));
+        assert_eq!(serde_json::to_value(&book).unwrap(), serde_json::json!({
+            "on":true, "known":["steam:1"], "unkept":["steam:1"], "out":["steam:2"]
+        }));
     }
 
     #[test]

@@ -812,7 +812,21 @@ mod tests {
             let any = definitions().iter().any(|row| row.preset == emulator.id && placed(row).is_some());
             assert_eq!(any, emulator.id != "melonds", "{}", emulator.id);
         }
-        assert!(placed(row("pcsx2", "EnableWideScreenPatches")).is_none());
+        // The global widescreen entry was removed when per-title patches moved to Improvements.
+        assert!(!definitions().iter().any(|row| row.preset == "pcsx2" && row.key == "EnableWideScreenPatches"));
+        let interlacing = row("pcsx2", "EnableNoInterlacingPatches");
+        assert!(placed(interlacing).is_none());
+        // Preserve the removed setting's explicit policy test without reintroducing
+        // it in the actual catalog: an otherwise eligible EmuCore/GS row is refused.
+        let mut widescreen: Definition = serde_json::from_value(serde_json::json!({
+            "preset": "pcsx2", "file": interlacing.file, "section": "EmuCore/GS",
+            "key": "EnableWideScreenPatches", "label": "Widescreen fixture",
+            "group": "Video", "options": [["false", "Off"], ["true", "On"]],
+            "fallback": "false"
+        })).unwrap();
+        assert!(placed(&widescreen).is_none());
+        widescreen.key = "upscale_multiplier".into();
+        assert!(placed(&widescreen).is_some());
         assert!(placed(row("azahar", "output_type")).is_none());
         assert!(placed(row("vita3k", "performance-overlay")).is_none());
         for row in definitions().iter().filter(|row| row.game) { assert!(placed(row).is_some(), "{}", row.id()); }

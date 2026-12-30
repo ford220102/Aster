@@ -10,7 +10,7 @@ use sha1::{Digest, Sha1};
 use tauri::{AppHandle, Emitter, Manager};
 
 use crate::{
-    folder_import::{below_managed_install, linked_support_executable, path_in_folder, path_key, scan_linked, scan_linked_preview, ScanIssue},
+    folder_import::{below_managed_install, linked_support_executable, path_in_folder, path_key, resolved_path_key, scan_linked, scan_linked_preview, ScanIssue},
     library,
     model::now,
     store::{AppState, Cache, CustomGame, UserData},
@@ -36,8 +36,8 @@ pub struct Exclusion {
 
 impl Exclusion {
     pub fn matches(&self, candidate: &str) -> bool {
-        let candidate = path_key(candidate);
-        let exception = path_key(&self.path);
+        let candidate = resolved_path_key(candidate);
+        let exception = resolved_path_key(&self.path);
         match self.kind {
             ExclusionKind::File => candidate == exception,
             ExclusionKind::Directory => Path::new(&candidate).starts_with(Path::new(&exception)),
@@ -138,7 +138,7 @@ fn installed_store_games(cache: &Cache) -> impl Iterator<Item = &crate::model::G
 }
 
 fn managed_install_folders(cache: &Cache) -> HashSet<String> {
-    installed_store_games(cache).filter_map(|game| game.install_dir.as_deref()).map(path_key).collect()
+    installed_store_games(cache).filter_map(|game| game.install_dir.as_deref()).map(resolved_path_key).collect()
 }
 
 fn views(user: &UserData, cache: &Cache) -> Vec<FolderView> {
@@ -181,8 +181,8 @@ fn exclusion_path(root: &str, path: &str, kind: ExclusionKind, verify: bool) -> 
     } else {
         path
     };
-    let root = path_key(root);
-    let key = path_key(&actual);
+    let root = resolved_path_key(root);
+    let key = resolved_path_key(&actual);
     if key == root || !Path::new(&key).starts_with(Path::new(&root)) {
         return Err("Select a file or folder inside the linked folder".into());
     }
@@ -498,9 +498,16 @@ fn linked_executable(root: &str, path: &str) -> Result<String, String> {
         return Err("Choose an executable inside the game’s linked folder".into());
     }
     if !candidate.is_file() { return Err("The launch file could not be found".into()); }
-    let actual = library::real_path(value);
+    // Resolve BOTH sides and fail closed if either cannot be opened. In particular a
+    // short 8.3 directory spelling must not reject an executable obtained by the scanner.
+    let canonical_root = crate::folder_import::root(root)?;
+    let canonical = fs::canonicalize(candidate).map_err(|_| "The launch file could not be found")?;
+    if !canonical.is_file() || !canonical.starts_with(&canonical_root) || canonical == canonical_root {
+        return Err("Choose an executable inside the game’s linked folder".into());
+    }
+    let actual = library::real_path(&canonical.to_string_lossy());
     let key = path_key(&actual);
-    let root = path_key(root);
+    let root = path_key(&canonical_root.to_string_lossy());
     if !Path::new(&key).starts_with(Path::new(&root)) || key == root {
         return Err("Choose an executable inside the game’s linked folder".into());
     }
@@ -800,6 +807,28 @@ mod tests {
         assert_eq!(fallback.folder.members, vec![id]);
         assert!(linked_executable(&fixture.0.to_string_lossy(), &fixture.0.join("..").join("x.exe").to_string_lossy()).is_err());
         assert!(linked_executable(&fixture.0.to_string_lossy(), &main).is_ok());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn real_short_path_alias_matches_linked_game_and_managed_directory() {
+        use std::{ffi::OsString, os::windows::ffi::{OsStrExt, OsStringExt}};
+        use windows_sys::Win32::Storage::FileSystem::GetShortPathNameW;
+        let fixture = Fixture::new();
+        let game = fixture.executable("Directory With Long Name/Game.exe");
+        let directory = fixture.0.join("Directory With Long Name");
+        let raw: Vec<u16> = directory.as_os_str().encode_wide().chain([0]).collect();
+        let mut buffer = vec![0u16; 32768];
+        let len = unsafe { GetShortPathNameW(raw.as_ptr(), buffer.as_mut_ptr(), buffer.len() as u32) } as usize;
+        assert!(len > 0 && len < buffer.len(), "Windows could not resolve the actual directory alias");
+        let short = PathBuf::from(OsString::from_wide(&buffer[..len]));
+        eprintln!("Actual Windows folder spelling: {} -> {}", directory.display(), short.display());
+        assert_eq!(resolved_path_key(short.to_str().unwrap()), resolved_path_key(directory.to_str().unwrap()));
+        assert!(linked_executable(short.to_str().unwrap(), &game).is_ok());
+        let exception = Exclusion { path: short.to_string_lossy().into_owned(), kind: ExclusionKind::Directory };
+        assert!(exception.matches(&game));
+        let managed = HashSet::from([resolved_path_key(short.to_str().unwrap())]);
+        assert!(below_managed_install(Path::new(&game), &managed));
     }
 
     #[test]

@@ -604,13 +604,25 @@ mod tests {
         assert_eq!(find_default_xbe(&directory), Some((40, 0x1000)));
     }
 
-    /// An LZ4 block of literals only.
-    fn literal_block(data: &[u8]) -> Vec<u8> {
-        let mut block = vec![0xF0];
-        let mut rest = data.len() - 15;
-        while rest >= 255 { block.push(255); rest -= 255; }
-        block.push(rest as u8);
-        block.extend_from_slice(data);
+    /// A valid compressed LZ4 sector whose nonzero prefix is followed by zeros.
+    /// A literals-only 2048-byte block expands beyond a CCI sector; writers store it raw.
+    fn compressed_zero_tail(data: &[u8]) -> Vec<u8> {
+        let literals = data.iter().rposition(|&byte| byte != 0).unwrap() + 2;
+        let matched = data.len() - literals - 5;
+        assert!(literals >= 15 && matched >= 19);
+        let mut block = vec![0xFF];
+        let extend = |block: &mut Vec<u8>, mut rest: usize| {
+            while rest >= 255 { block.push(255); rest -= 255; }
+            block.push(rest as u8);
+        };
+        extend(&mut block, literals - 15);
+        block.extend_from_slice(&data[..literals]);
+        block.extend_from_slice(&[1, 0]); // repeat the first zero of the literal run
+        extend(&mut block, matched - 19);
+        block.push(0x50); // the last five bytes of a valid LZ4 block are literals
+        block.extend_from_slice(&data[data.len() - 5..]);
+        assert_eq!(lz4_block(&block, data.len()).as_deref(), Some(data));
+        assert!(block.len() + 1 <= Cci::SECTOR);
         block
     }
 
@@ -631,7 +643,7 @@ mod tests {
         image[directory + 25..directory + 2048].fill(0xFF);
         image[40 * 2048..42 * 2048].copy_from_slice(&xbe(0x4D53_0004, 1, 1));
 
-        // Empty sectors as one literal and a long back-reference, sector 32 as literals, the rest raw.
+        // Empty sectors and the volume use valid compressed back-references; other sectors stay raw.
         let zero = [vec![0x1F, 0x00, 0x01, 0x00], vec![255; 7], vec![238, 0x50, 0, 0, 0, 0, 0]].concat();
         assert_eq!(lz4_block(&zero, 2048), Some(vec![0; 2048]));
         let mut file = vec![0u8; 32];
@@ -639,7 +651,7 @@ mod tests {
         for sector in image.chunks(2048) {
             let at = file.len() as u32;
             let block = if sector.iter().all(|&byte| byte == 0) { Some(zero.clone()) }
-                else if sector.starts_with(b"MICROSOFT") { Some(literal_block(sector)) } else { None };
+                else if sector.starts_with(b"MICROSOFT") { Some(compressed_zero_tail(sector)) } else { None };
             match block {
                 Some(block) => {
                     let padding = (4 - (block.len() + 1) % 4) % 4;

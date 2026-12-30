@@ -392,9 +392,24 @@ mod tests {
     fn codes_are_unique_lowercase_and_dotted() {
         let names: std::collections::HashSet<_> = Code::ALL.iter().map(|code| code.as_str()).collect();
         assert_eq!(names.len(), Code::ALL.len());
-        for name in names {
-            assert!(name.bytes().all(|b| b.is_ascii_lowercase() || b == b'.' || b == b'_'), "{name}");
-            assert!(name == "unclassified" || name.split('.').count() == 2, "{name}");
+        // Stable public codes include product names such as RPCS3. Digits are legal
+        // after the initial lowercase letter, not a reason to rename a published code.
+        fn valid_segment(segment: &str) -> bool {
+            let mut bytes = segment.bytes();
+            bytes.next().is_some_and(|b| b.is_ascii_lowercase())
+                && bytes.all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
+        }
+        fn valid_code(name: &str) -> bool {
+            name == "unclassified" || name.split_once('.').is_some_and(|(area, reason)| {
+                valid_segment(area) && valid_segment(reason)
+            })
+        }
+        for name in names { assert!(valid_code(name), "{name}"); }
+        assert_eq!(Code::Rpcs3PsButtonCleared.published(), Some("rpcs3.ps_button_cleared"));
+        assert!(valid_code("rpcs3.ps_button_cleared"));
+        for invalid in ["", "other", ".reason", "area.", "area..reason", "a.b.c", "RPCS3.reason",
+            "area.Reason", "3area.reason", "area.3reason", "_area.reason", "area._reason", "area.re-ason", "area.ż"] {
+            assert!(!valid_code(invalid), "invalid code accepted: {invalid}");
         }
     }
 }

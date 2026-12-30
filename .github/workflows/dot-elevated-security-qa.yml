@@ -46,6 +46,8 @@ jobs:
       - name: Audit locked Rust dependencies (warnings remain visible)
         shell: pwsh
         run: |
+          python -B -m unittest discover -s .github/scripts/aster-security -p test_online_audit_gate.py -v
+          if ($LASTEXITCODE -ne 0) { throw 'Online audit policy self-tests failed' }
           cargo install cargo-audit --version 0.23.0 --locked
           if ($LASTEXITCODE -ne 0) { throw 'cargo-audit installation failed' }
           # A registry timeout can leave the yanked check incomplete even with exit 0.
@@ -54,29 +56,33 @@ jobs:
             $auditLines = @(cargo audit --file src-tauri/Cargo.lock --deny yanked 2>&1 | ForEach-Object { Write-Host $_; "$_" })
             $auditRC = $LASTEXITCODE
             if ($auditRC -ne 0) { throw "RustSec audit failed: $auditRC" }
-            if (-not ($auditLines -match "couldn't check if the package is yanked")) { break }
+            if (-not ($auditLines -match "couldn't (check if the package is yanked|(?:open|update) crates\.io index)")) { break }
             if ($attempt -eq 2) { throw 'RustSec yanked package check incomplete after bounded retry' }
             Write-Warning 'Registry yanked check incomplete; retrying once'
             Start-Sleep -Seconds 5
           }
-          # Cargo audit skips path packages such as the tested GLib backport. Verify
-          # every source byte and separately audit its original registry identity,
-          # preserving the upstream RUSTSEC-2024-0429 warning and yanked policy.
+          # Cargo audit skips local GLib and Lofty. Verify both exact source trees
+          # and separately audit original registry identities while preserving
+          # the actual build graph and all upstream package warning/yanked policy.
           python -B -m unittest discover -s .github/scripts/aster-security -p test_audit_glib_provenance.py -v
           if ($LASTEXITCODE -ne 0) { throw 'GLib provenance self-tests failed' }
-          $mirror = Join-Path $env:RUNNER_TEMP 'aster-glib-provenance.lock'
-          python -B .github/scripts/aster-security/audit_glib_provenance.py --vendor src-tauri/vendor/glib-0.18.5 --lock src-tauri/Cargo.lock --output "$mirror"
-          if ($LASTEXITCODE -ne 0) { throw 'GLib backport provenance failed' }
+          python -B -m unittest discover -s .github/scripts/aster-security -p test_audit_lofty_provenance.py -v
+          if ($LASTEXITCODE -ne 0) { throw 'Lofty provenance self-tests failed' }
+          $mirror = Join-Path $env:RUNNER_TEMP 'aster-source-provenance.lock'
+          python -B .github/scripts/aster-security/audit_lofty_provenance.py --glib-vendor src-tauri/vendor/glib-0.18.5 --lofty-vendor src-tauri/vendor/lofty-0.25.5 --lock src-tauri/Cargo.lock --output "$mirror"
+          if ($LASTEXITCODE -ne 0) { throw 'GLib/Lofty source provenance failed' }
           try {
             # Same bounded retry and fail-closed rule as the exact build lock.
-            # Reuse the advisory database fetched above instead of a second fetch.
+            # Fetch the registry index for the original vendored identities too.
+            # cargo-audit 0.23.0 --no-fetch disables registry index updates as
+            # well as DB fetch; a fresh runner may not have GLib/Lofty cached.
             for ($attempt = 1; $attempt -le 2; $attempt++) {
-              $mirrorLines = @(cargo audit --file "$mirror" --no-fetch --deny yanked 2>&1 | ForEach-Object { Write-Host $_; "$_" })
+              $mirrorLines = @(cargo audit --file "$mirror" --deny yanked 2>&1 | ForEach-Object { Write-Host $_; "$_" })
               $mirrorRC = $LASTEXITCODE
-              if ($mirrorRC -ne 0) { throw "GLib upstream provenance audit failed: $mirrorRC" }
-              if (-not ($mirrorLines -match "couldn't check if the package is yanked")) { break }
-              if ($attempt -eq 2) { throw 'GLib upstream provenance yanked check incomplete after bounded retry' }
-              Write-Warning 'GLib upstream provenance yanked check incomplete; retrying once'
+              if ($mirrorRC -ne 0) { throw "GLib/Lofty upstream provenance audit failed: $mirrorRC" }
+              if (-not ($mirrorLines -match "couldn't (check if the package is yanked|(?:open|update) crates\.io index)")) { break }
+              if ($attempt -eq 2) { throw 'GLib/Lofty upstream provenance yanked check incomplete after bounded retry' }
+              Write-Warning 'GLib/Lofty upstream provenance yanked check incomplete; retrying once'
               Start-Sleep -Seconds 5
             }
           } finally {

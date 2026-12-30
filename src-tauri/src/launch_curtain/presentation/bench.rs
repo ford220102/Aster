@@ -122,6 +122,10 @@ fn private_desktop_keeps_controls_reachable_behind_live_host() {
         let screen = RECT { left: 0, top: 0, right: 800, bottom: 600 };
         let host = Host::new(screen).expect("presentation host");
         let handle = host.0;
+        let mut created = RECT::default();
+        assert_ne!(GetWindowRect(handle, &mut created), 0);
+        assert_eq!([created.left, created.top, created.right, created.bottom], [0, 0, 800, 600],
+            "host must fit before the DWM thumbnail is registered");
         let thumbnail = Thumbnail::new(handle, source.0).expect("DWM registration");
         assert!(thumbnail.show(RECT { left: 0, top: 75, right: 800, bottom: 525 }));
         assert!(host.show(255));

@@ -1447,13 +1447,21 @@ mod session {
     fn borderless_fills_the_monitor_and_restores_only_the_owned_fixture() {
         use windows_sys::Win32::System::{StationsAndDesktops::*, Threading::GetCurrentThreadId};
         use windows_sys::Win32::UI::WindowsAndMessaging::*;
-        unsafe {
-            let before = GetThreadDesktop(GetCurrentThreadId());
-            let name: Vec<u16> = format!("AsterBorderlessTest-{}\0", std::process::id()).encode_utf16().collect();
-            let desk = CreateDesktopW(name.as_ptr(), std::ptr::null(), std::ptr::null(), 0,
-                DESKTOP_CREATEWINDOW | DESKTOP_READOBJECTS | DESKTOP_WRITEOBJECTS, std::ptr::null());
-            assert!(!desk.is_null());
-            assert_ne!(SetThreadDesktop(desk), 0);
+        // A thread that has created windows or hidden OS helper windows cannot safely
+        // switch back. Run the entire fixture on its own thread and close the private
+        // desktop only after that thread exits, leaving the test runner's desktop untouched.
+        let name: Vec<u16> = format!("AsterBorderlessTest-{}-{}\0", std::process::id(), unsafe { GetCurrentThreadId() }).encode_utf16().collect();
+        let desk = unsafe { CreateDesktopW(name.as_ptr(), std::ptr::null(), std::ptr::null(), 0,
+            DESKTOP_CREATEWINDOW | DESKTOP_READOBJECTS | DESKTOP_WRITEOBJECTS, std::ptr::null()) };
+        assert!(!desk.is_null());
+        let handle = desk as usize;
+        let result = std::thread::spawn(move || unsafe {
+            assert_ne!(SetThreadDesktop(handle as HDESK), 0);
+            let mut actual = [0u16; 128];
+            let mut needed = 0;
+            assert_ne!(GetUserObjectInformationW(GetThreadDesktop(GetCurrentThreadId()), UOI_NAME,
+                actual.as_mut_ptr().cast(), std::mem::size_of_val(&actual) as u32, &mut needed), 0);
+            assert_eq!(&actual[..name.len()], name.as_slice());
             let window = CreateWindowExW(WS_EX_CLIENTEDGE, windows_sys::core::w!("STATIC"),
                 windows_sys::core::w!("Aster borderless fixture"), WS_OVERLAPPEDWINDOW,
                 45, 55, 660, 415, null_mut(), null_mut(), null_mut(), std::ptr::null());
@@ -1544,9 +1552,9 @@ mod session {
             assert_eq!(GetWindowLongPtrW(plain, GWL_STYLE), outer);
             assert_eq!(GetWindowLongPtrW(plain, GWL_EXSTYLE), edges);
             DestroyWindow(plain);
-            assert_ne!(SetThreadDesktop(before), 0);
-            CloseDesktop(desk);
-        }
+        }).join();
+        assert_ne!(unsafe { CloseDesktop(desk) }, 0, "private desktop must close after its worker exits");
+        result.unwrap();
     }
 
     // SetWindowLongPtr returns the previous value. Zero is also a valid

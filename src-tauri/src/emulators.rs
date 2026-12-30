@@ -2629,16 +2629,46 @@ pub struct EmulationRefresh {
     missing: Vec<String>,
 }
 
+/// For a missing ROM, canonicalize the nearest existing plain ancestor rather than
+/// comparing its unresolved 8.3 spelling with a long canonical folder key. Never
+/// interpret a junction, unreadable path, or relative traversal as a missing game.
+fn missing_rom_key(path: &Path) -> Option<String> {
+    if !path.is_absolute() || (cfg!(windows) && path.to_string_lossy().starts_with(r"\\"))
+        || path.components().any(|part| matches!(part, std::path::Component::ParentDir)) { return None; }
+    let mut existing = path;
+    loop {
+        match fs::symlink_metadata(existing) {
+            Ok(meta) if meta.is_dir() => break,
+            Ok(_) => return None,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => existing = existing.parent()?,
+            Err(_) => return None,
+        }
+    }
+    if existing == path || !existing.ancestors().filter(|part| !part.as_os_str().is_empty()).all(rom_discovery::plain_path) { return None; }
+    let relative = path.strip_prefix(existing).ok()?;
+    let canonical = existing.canonicalize().ok()?;
+    let resolved = PathBuf::from(display_path(&canonical)).join(relative);
+    Some(emulation_path_key(resolved.to_str()?))
+}
+
 /// Games whose ROM file is gone from a folder that is still there (Andrea, E20). A folder that is not
 /// reachable (drive unplugged) prunes nothing: only a missing file under a present ROM folder counts, also
 /// when the folder inside it that held the game went with it.
 fn missing_rom_games(user: &crate::store::UserData, bindings: &[RefreshBinding], allowed: &(dyn Fn(&str) -> bool + Sync)) -> Vec<String> {
     user.custom.iter().filter(|game| game.id.starts_with("emu-")).filter_map(|game| {
         let rom = game.rom_path.as_deref()?;
-        let key = emulation_path_key(rom);
-        let binding = bindings.iter().find(|binding| key.strip_prefix(&binding.key).is_some_and(|rest| rest.starts_with('\\')))?;
-        let platform = game_emulation_platform(game, &user.settings)?;
         let path = Path::new(rom);
+        let key = missing_rom_key(path)?;
+        let binding = bindings.iter().find(|binding| {
+            // Revalidate the actual root on every pruning pass; no missing/unreadable
+            // drive, remapped junction, or stale binding may remove a library card.
+            let root = Path::new(&binding.folder);
+            let Some(canonical) = root.canonicalize().ok().filter(|path| path.is_dir()) else { return false; };
+            if !root.ancestors().filter(|part| !part.as_os_str().is_empty()).all(rom_discovery::plain_path) { return false; }
+            let root_key = emulation_path_key(&display_path(&canonical));
+            root_key == binding.key && key.strip_prefix(&root_key).is_some_and(|rest| rest.starts_with('\\'))
+        })?;
+        let platform = game_emulation_platform(game, &user.settings)?;
         if binding.profile.preset == "vita3k" && moves::gone(path)
             && crate::vita3k_launch::stored_game_installed(Path::new(&game.path), &game.args) { return None; }
         (allowed(platform) && moves::gone(path) && Path::new(&binding.folder).is_dir()).then(|| game.id.clone())
@@ -3845,27 +3875,52 @@ mod tests {
         let folder = root.join("ps1");
         std::fs::create_dir(&root).unwrap();
         std::fs::create_dir(&folder).unwrap();
-        let folder_path = display_path(&folder);
+        // Match emulation_refresh_bindings: preserve the selected spelling (including
+        // a Windows 8.3 alias), but derive the comparison key from the canonical folder.
+        let folder_path = folder.to_string_lossy().into_owned();
+        let canonical_key = emulation_path_key(&display_path(&folder.canonicalize().unwrap()));
         let user = crate::store::UserData {
             custom: vec![CustomGame {
                 id: "emu-e20".into(), name: "E20".into(), path: String::new(), args: Vec::new(),
-                rom_path: Some(display_path(&folder.join("missing.chd"))), emulator_profile: None, target: None,
+                rom_path: Some(folder.join("missing.chd").to_string_lossy().into_owned()), emulator_profile: None, target: None,
             }],
             ..Default::default()
         };
-        let bindings = [RefreshBinding {
-            key: emulation_path_key(&folder_path), folder: folder_path, platform: Some("ps1".into()),
+        let mut bindings = [RefreshBinding {
+            key: canonical_key.clone(), folder: folder_path, platform: Some("ps1".into()),
             profile: serde_json::from_value(serde_json::json!({
                 "id": "probe", "name": "Probe", "executable": "", "extensions": [], "arguments": [], "kind": "emulator"
             })).unwrap(),
         }];
         let allowed = |platform: &str| platform == "ps1";
         let removed = missing_rom_games(&user, &bindings, &allowed);
+        // A stale key that names an existing parent would match the missing ROM's
+        // prefix, but cannot authorize pruning from the selected folder.
+        bindings[0].key = emulation_path_key(&display_path(&root.canonicalize().unwrap()));
+        assert_ne!(bindings[0].key, canonical_key);
+        assert!(missing_rom_games(&user, &bindings, &allowed).is_empty());
+        bindings[0].key = canonical_key;
         std::fs::remove_dir(&folder).unwrap();
         let absent_folder = missing_rom_games(&user, &bindings, &allowed);
         std::fs::remove_dir(&root).unwrap();
         assert_eq!(removed, vec!["emu-e20".to_owned()]);
         assert!(absent_folder.is_empty());
+    }
+
+    #[test]
+    fn missing_rom_identity_preserves_existing_ancestor_and_rejects_traversal() {
+        let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+        let root = std::env::temp_dir().join(format!("aster-missing-alias-{}-{stamp}", std::process::id()));
+        fs::create_dir(&root).unwrap();
+        let canonical = root.canonicalize().unwrap();
+        let missing = root.join("absent").join("game.chd");
+        let expected = PathBuf::from(display_path(&canonical)).join("absent").join("game.chd");
+        assert_eq!(missing_rom_key(&missing), Some(emulation_path_key(expected.to_str().unwrap())));
+        assert_eq!(missing_rom_key(&root), None);
+        assert_eq!(missing_rom_key(&root.join("..").join("game.chd")), None);
+        fs::write(root.join("file"), b"not directory").unwrap();
+        assert_eq!(missing_rom_key(&root.join("file").join("game.chd")), None);
+        fs::remove_dir_all(root).unwrap();
     }
 
     fn psf(entries: &[(&str, &str)]) -> Vec<u8> {
