@@ -39,7 +39,21 @@ jobs:
       - name: Install RustSec scanner
         run: cargo install cargo-audit --locked
       - name: Re-audit candidate (remaining findings fail the job)
-        run: cargo audit --file src-tauri/Cargo.lock --json > rustsec-candidate.json
+        shell: bash
+        run: |
+          status=0
+          cargo audit --file src-tauri/Cargo.lock --json > rustsec-candidate.json || status=$?
+          python3 - <<'PY'
+          import json
+          with open("rustsec-candidate.json", encoding="utf-8") as f:
+              report = json.load(f)
+          for item in report["vulnerabilities"]["list"]:
+              print(item["advisory"]["id"], item["package"]["name"], item["package"]["version"], "patched:", item["versions"]["patched"])
+          for category, items in report.get("warnings", {}).items():
+              for item in items:
+                  print(category, item["package"]["name"], item["package"]["version"])
+          PY
+          exit "$status"
       - name: Save resolver output for review (never publish an installer)
         if: always()
         uses: actions/upload-artifact@v4
