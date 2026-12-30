@@ -111,7 +111,11 @@ def main():
     vendor_path = args.vendor.resolve(strict=True)
     if output == lock_path or output.is_relative_to(vendor_path):
         raise ValueError("audit mirror output cannot replace build lock or vendor files")
-    # Exclusive creation: never overwrite any existing file.
+    # Exclusive creation: never overwrite any existing file. Reject redirections
+    # through links or Windows reparse points, even when the path is new.
+    if args.output.is_symlink() or (args.output.exists() and
+            getattr(args.output.lstat(), "st_file_attributes", 0) & REPARSE_POINT):
+        raise ValueError("linked audit output is not permitted")
     with args.output.open("x", encoding="utf-8", newline="") as stream:
         stream.write(mirror)
     if args.lock.read_bytes() != before:
