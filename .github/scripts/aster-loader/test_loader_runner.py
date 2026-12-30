@@ -67,7 +67,11 @@ class LoaderRunnerTests(unittest.TestCase):
             valid.touch()
             env = dict(GITHUB_ACTIONS="true", RUNNER_OS="Windows", GITHUB_REPOSITORY="ford220102/Aster",
                        GITHUB_REF="refs/heads/qa/dot-elevated-security-20261230", GITHUB_WORKSPACE=td)
-            self.assertEqual(lr.checked_target([str(valid)], env, "win32"), valid)
+            # Windows TEMP may contain an 8.3 alias (RUNNER~1). The guard
+            # deliberately returns the canonical full path, not the input spelling.
+            checked = lr.checked_target([str(valid)], env, "win32")
+            self.assertEqual(checked, valid.resolve(strict=True))
+            self.assertTrue(checked.samefile(valid))
             for k in ["GITHUB_ACTIONS", "RUNNER_OS", "GITHUB_REPOSITORY", "GITHUB_REF"]:
                 with self.assertRaises(RuntimeError):
                     lr.checked_target([str(valid)], {**env, k: "wrong"}, "win32")

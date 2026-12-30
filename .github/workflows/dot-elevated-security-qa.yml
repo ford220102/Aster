@@ -32,6 +32,7 @@ jobs:
           rustc --version
           cargo --version
       - name: Locked frontend and Node tests
+        id: frontend
         shell: pwsh
         run: |
           npm ci --ignore-scripts --no-audit --no-fund
@@ -47,9 +48,22 @@ jobs:
         run: |
           cargo install cargo-audit --version 0.23.0 --locked
           if ($LASTEXITCODE -ne 0) { throw 'cargo-audit installation failed' }
-          cargo audit --file src-tauri/Cargo.lock
-          if ($LASTEXITCODE -ne 0) { throw 'RustSec audit failed' }
+          # A registry timeout can leave the yanked check incomplete even with exit 0.
+          # Retry just that transient condition once; preserve all output and fail closed.
+          for ($attempt = 1; $attempt -le 2; $attempt++) {
+            $auditLines = @(cargo audit --file src-tauri/Cargo.lock 2>&1 | ForEach-Object { Write-Host $_; "$_" })
+            $auditRC = $LASTEXITCODE
+            if ($auditRC -ne 0) { throw "RustSec audit failed: $auditRC" }
+            if (-not ($auditLines -match "couldn't check if the package is yanked")) { break }
+            if ($attempt -eq 2) { throw 'RustSec yanked package check incomplete after bounded retry' }
+            Write-Warning 'Registry yanked check incomplete; retrying once'
+            Start-Sleep -Seconds 5
+          }
       - name: Restore and verify exact published Cemu resources (no execution)
+        id: cemu
+        # A failed independent security gate must stay red, but must not prevent
+        # collecting the actual Windows loader result when source inputs are valid.
+        if: ${{ !cancelled() && steps.frontend.conclusion == 'success' }}
         shell: pwsh
         run: |
           python -B -m unittest discover -s .github/scripts/cemu-resource -p test_stage_cemu.py -v
@@ -65,6 +79,7 @@ jobs:
           if ($missing.Count) { $missing | ForEach-Object { Write-Host "::error::Missing installer resource: $_" }; throw 'Full resource path gate failed' }
           Write-Host 'All installer resource paths present; Cemu hashes verified. MSI build remains NOT TESTED.'
       - name: Rust source qualification only (no MSI)
+        if: ${{ !cancelled() && steps.cemu.conclusion == 'success' }}
         shell: pwsh
         run: |
           $path = 'src-tauri/tauri.conf.json'
