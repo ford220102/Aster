@@ -119,6 +119,14 @@ jobs:
             if (!(Test-Path -LiteralPath (Join-Path 'src-tauri' $external))) { throw 'Verified Cemu resource missing' }
             $cfg.bundle.active = $false
             $cfg | ConvertTo-Json -Depth 100 | Set-Content -LiteralPath $path -Encoding utf8NoBOM
+            # This std-only verifier is the same code used by the build script.
+            # Running synthetic PE32 fixtures is not evidence that the bundled
+            # 32-bit Windows helpers have been compiled and executed.
+            $pe32Tests = Join-Path $env:RUNNER_TEMP 'aster-pe32-verify-tests.exe'
+            rustc --edition=2021 --test src-tauri/build-pe32-verify.rs -o "$pe32Tests"
+            if ($LASTEXITCODE -ne 0) { throw 'PE32 verifier regression tests did not compile' }
+            & "$pe32Tests"
+            if ($LASTEXITCODE -ne 0) { throw 'PE32 verifier regression tests failed' }
             python -B -m unittest discover -s .github/scripts/aster-loader -p "test_*.py" -v
             if ($LASTEXITCODE -ne 0) { throw 'Loader diagnostic self-tests failed' }
             # Keep the actual test result. Capture compiler artifact paths from this same invocation.
