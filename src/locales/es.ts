@@ -1054,4 +1054,5 @@ export const es: Catalog = {
   "See again what the controller does everywhere, in games too: the Control Center, the window dashboard, the volume, the mouse and keyboard.": "Repasa lo que hace el mando en todas partes, también en los juegos: Centro de control, Gestión de ventanas, volumen, ratón y teclado.",
   "All reported achievements unlocked": "Se han desbloqueado todos los logros registrados",
   "Playback position": "Posición de reproducción",
+  "Connection failed": "Error de conexión",
 };

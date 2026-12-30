@@ -242,6 +242,12 @@ pub(crate) fn custom_game_of_size(c: &CustomGame, size: Option<u64>) -> Game {
         Launch::Uri { uri: c.path.clone() }
     };
     let mut game = Game::new("custom", c.id.clone(), c.name.clone(), launch);
+    if crate::moonlight_library::stream_id(&c.id) {
+        // The Moonlight executable/folder is not the remote game's installation,
+        // save data or process identity. Keep it out of local discovery/move.
+        game.tags.push("moonlight-stream".into());
+        return game;
+    }
     let exe = if is_exe { Some(c.path.as_str()) } else { c.target.as_deref() };
     if let Some(exe) = exe.filter(|_| c.rom_path.is_none()) {
         game.install_dir = Path::new(exe).parent().map(|p| p.to_string_lossy().to_string());

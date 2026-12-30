@@ -216,6 +216,23 @@ pub(crate) fn from_owner(owner: HWND) -> Option<Dialog> {
 mod tests {
     use super::*;
 
+    // Do not load a different DLL or show a dialog: inspect the Common Controls library
+    // selected by the real unit-test executable's activation context at process startup.
+    #[test]
+    fn test_harness_has_task_dialog_export_in_loaded_common_controls() {
+        use windows_sys::Win32::System::LibraryLoader::{GetModuleFileNameW, GetModuleHandleW, GetProcAddress};
+
+        let module = unsafe { GetModuleHandleW(windows_sys::w!("comctl32.dll")) };
+        assert!(!module.is_null(), "Common Controls is not loaded in the unit-test process");
+        let mut path = vec![0_u16; 32768];
+        let length = unsafe { GetModuleFileNameW(module, path.as_mut_ptr(), path.len() as u32) } as usize;
+        assert!(length > 0 && length < path.len(), "Unable to read complete loaded comctl32.dll path");
+        let loaded_path = String::from_utf16_lossy(&path[..length]);
+        eprintln!("Loaded Common Controls: {loaded_path}");
+        assert!(unsafe { GetProcAddress(module, windows_sys::s!("TaskDialogIndirect")) }.is_some(),
+            "TaskDialogIndirect missing from loaded Common Controls: {loaded_path}");
+    }
+
     #[test]
     fn accepts_complete_standard_choices_but_never_a_partial_yes_no() {
         let mut dialog = Dialog::test_target();

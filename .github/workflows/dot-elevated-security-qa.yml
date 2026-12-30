@@ -59,6 +59,29 @@ jobs:
             Write-Warning 'Registry yanked check incomplete; retrying once'
             Start-Sleep -Seconds 5
           }
+          # Cargo audit skips path packages such as the tested GLib backport. Verify
+          # every source byte and separately audit its original registry identity,
+          # preserving the upstream RUSTSEC-2024-0429 warning and yanked policy.
+          python -B -m unittest discover -s .github/scripts/aster-security -p test_audit_glib_provenance.py -v
+          if ($LASTEXITCODE -ne 0) { throw 'GLib provenance self-tests failed' }
+          $mirror = Join-Path $env:RUNNER_TEMP 'aster-glib-provenance.lock'
+          python -B .github/scripts/aster-security/audit_glib_provenance.py --vendor src-tauri/vendor/glib-0.18.5 --lock src-tauri/Cargo.lock --output "$mirror"
+          if ($LASTEXITCODE -ne 0) { throw 'GLib backport provenance failed' }
+          try {
+            # Same bounded retry and fail-closed rule as the exact build lock.
+            # Reuse the advisory database fetched above instead of a second fetch.
+            for ($attempt = 1; $attempt -le 2; $attempt++) {
+              $mirrorLines = @(cargo audit --file "$mirror" --no-fetch --deny yanked 2>&1 | ForEach-Object { Write-Host $_; "$_" })
+              $mirrorRC = $LASTEXITCODE
+              if ($mirrorRC -ne 0) { throw "GLib upstream provenance audit failed: $mirrorRC" }
+              if (-not ($mirrorLines -match "couldn't check if the package is yanked")) { break }
+              if ($attempt -eq 2) { throw 'GLib upstream provenance yanked check incomplete after bounded retry' }
+              Write-Warning 'GLib upstream provenance yanked check incomplete; retrying once'
+              Start-Sleep -Seconds 5
+            }
+          } finally {
+            Remove-Item -LiteralPath "$mirror" -ErrorAction SilentlyContinue
+          }
       - name: Restore and verify exact published Cemu resources (no execution)
         id: cemu
         # A failed independent security gate must stay red, but must not prevent
@@ -100,7 +123,7 @@ jobs:
             $runner = (Resolve-Path '.github/scripts/aster-loader/loader_runner.py').Path.Replace('\', '/')
             if ($runner.Contains("'")) { throw 'Unexpected runner path' }
             $runnerConfig = "target.x86_64-pc-windows-msvc.runner=['python','-B','$runner']"
-            $records = @(cargo test --locked --config $runnerConfig --manifest-path src-tauri/Cargo.toml --message-format=json | ForEach-Object { Write-Host $_; $_ })
+            $records = @(cargo test --locked --config $runnerConfig --manifest-path src-tauri/Cargo.toml --message-format=json -- --show-output | ForEach-Object { Write-Host $_; $_ })
             $rustRC = $LASTEXITCODE
             if ($rustRC -ne 0) {
               try {

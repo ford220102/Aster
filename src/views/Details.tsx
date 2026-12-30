@@ -621,7 +621,7 @@ export function Details() {
   holdPlayWhileUninstalling(actions, uninstalling);
   // An explicit one-shot read-only report, never a provider fallback or an
   // automatic achievement read. Only ordinary installed custom PC games.
-  if (isTauri && game?.source === "custom" && game.installed && game.kind !== "app" && !game.site &&
+  if (isTauri && game?.source === "custom" && !game.sourceId.startsWith("moonlight-") && game.installed && game.kind !== "app" && !game.site &&
       !isCatalog(game) && !isStoreItem(game) && !isEmulatedGame(game) && !move && !install && !uninstalling) {
     actions.push({ id: "aw-next-achievements", label: t("Achievements") + " · AW Next", icon: TROPHY, run: () => setAwNextOpen(true) });
   }

@@ -22,10 +22,22 @@ test("fan cleaning and battery calibration are explicitly armed before sending a
   assert.ok(widget.includes('setArmed("")'));
 });
 
+const localizedKeys = source => source.split(/\r?\n/)
+  .filter(line => line.startsWith('  ["') && line.endsWith("],"))
+  .map(line => JSON.parse(line.trim().slice(0, -1))[0]);
+
+test("OpenSense catalog extraction is identical for POSIX LF and Windows CRLF checkouts", () => {
+  const lf = read("./locales/opensense.ts").replace(/\r?\n/g, "\n");
+  const crlf = lf.replace(/\n/g, "\r\n");
+  const keys = localizedKeys(lf);
+  assert.equal(keys.length, 54);
+  assert.equal(new Set(keys).size, 54);
+  assert.deepEqual(localizedKeys(crlf), keys);
+});
+
 test("new OpenSense strings exist in all existing localized catalogs", () => {
-  const keys = read("./locales/opensense.ts").split("\n")
-    .filter(line => line.startsWith('  ["') && line.endsWith("],"))
-    .map(line => JSON.parse(line.trim().slice(0, -1))[0]);
+  const keys = localizedKeys(read("./locales/opensense.ts"));
+  assert.equal(keys.length, 54);
   assert.equal(new Set(keys).size, 54);
   const files = readdirSync(new URL("./locales/translations/", import.meta.url)).filter(file => file.endsWith(".json"));
   assert.equal(files.length, 22);

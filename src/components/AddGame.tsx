@@ -3,7 +3,8 @@ import { backdropDismiss } from "./backdropDismiss";
 import { motion } from "motion/react";
 import { useEffect, useId, useRef, useState } from "react";
 import { usePanelEntry } from "../panelMotion";
-import { api } from "../api";
+import { api, isTauri } from "../api";
+import { MoonlightImport } from "./MoonlightImport";
 import { useScrollFocus } from "../hooks";
 import { errorText, t } from "../i18n";
 import { Layer, useInput } from "../input";
@@ -67,6 +68,7 @@ export function AddGame({ onClose }: { onClose: () => void }) {
   const [index, setIndex] = useState(0);
   const [added, setAdded] = useState<Set<string>>(new Set());
   const [busy, setBusy] = useState(false);
+  const [moonlightOpen, setMoonlightOpen] = useState(false);
   const list = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -128,6 +130,9 @@ export function AddGame({ onClose }: { onClose: () => void }) {
     (a) => {
       if (busy) return "silent";
       switch (a) {
+        case "x":
+          if (isTauri) setMoonlightOpen(true);
+          return;
         case "up":
           return i > 0 ? setIndex(i - 1) : "edge";
         case "down":
@@ -152,7 +157,7 @@ export function AddGame({ onClose }: { onClose: () => void }) {
           return "silent";
       }
     },
-    Layer.modal,
+    Layer.modal, !moonlightOpen,
   );
   const focused = rows[i];
   const inFolder = tab === "browse" && !!listing?.path;
@@ -162,12 +167,17 @@ export function AddGame({ onClose }: { onClose: () => void }) {
     ["b", inFolder ? "Up" : "Close"],
   ];
   if (inFolder) hints.push(["y", "Top"]);
-  useHints(hints, Layer.modal);
+  if (isTauri) hints.push(["x", "Streaming"]);
+  useHints(hints, Layer.modal, !moonlightOpen);
 
+  if (moonlightOpen) return <MoonlightImport onClose={() => setMoonlightOpen(false)} />;
   return (
     <motion.div className="keyflow addgame-overlay" {...backdropDismiss(() => { if (!busy) onClose(); })} initial={animateEntry ? { opacity: 0 } : false} animate={{ opacity: 1 }}>
       <motion.div className="keyflow-card addgame" initial={animateEntry ? { opacity: 0, y: 24, scale: 0.98 } : false} animate={{ opacity: 1, y: 0, scale: 1 }} transition={{ duration: animateEntry ? 0.5 : 0, ease }} role="dialog" aria-modal="true" aria-label={t("Add a game")}>
         <h2 className="keyflow-title">{t("Add a game")}</h2>
+        {isTauri && <button type="button" className="btn btn-pill" disabled={busy} onClick={() => setMoonlightOpen(true)}>
+          {t("Streaming")} · Moonlight
+        </button>}
         <PickerTabs tabs={["suggested", "browse"]} value={tab} onSelect={switchTab}
           label={(id) => t(id === "suggested" ? "Suggested" : "Browse files")} />
         <div className="addgame-where">

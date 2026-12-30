@@ -59,7 +59,7 @@ pub(crate) async fn read_aw_next_local_game(state: State<'_, crate::AppState>, i
     // no account/credential read and no arbitrary executable from the WebView.
     let exe = {
         let cache = state.cache.lock().unwrap_or_else(|error| error.into_inner());
-        let game = cache.library.iter().find(|game| game.id == id && game.source == "custom"
+        let game = cache.library.iter().find(|game| game.id == id && game.source == "custom" && !crate::moonlight_library::stream_id(&game.source_id)
             && game.installed && !game.is_app() && game.site.is_none()
             && game.emulation_platform.is_none() && game.emulated_title_path.is_none())
             .ok_or("AW Next unavailable")?;

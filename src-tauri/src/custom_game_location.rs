@@ -35,7 +35,7 @@ pub struct CustomGameLocation {
 
 fn manual_id(id: &str) -> Result<&str, String> {
     id.strip_prefix("custom:")
-        .filter(|id| !id.is_empty() && !crate::linked_folders::managed_game(id))
+        .filter(|id| !id.is_empty() && !crate::linked_folders::managed_game(id) && !crate::moonlight_library::stream_id(id))
         .ok_or_else(|| "Only manually added games can change launch location".into())
 }
 

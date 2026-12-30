@@ -1091,4 +1091,5 @@ export const ru: Catalog = {
   "See again what the controller does everywhere, in games too: the Control Center, the window dashboard, the volume, the mouse and keyboard.": "Напомнит, что контроллер умеет везде, в том числе в играх: Центр управления, Управление окнами, громкость, мышь и клавиатура.",
   "All reported achievements unlocked": "Все учтённые достижения разблокированы",
   "Playback position": "Позиция воспроизведения",
+  "Connection failed": "Не удалось подключиться",
 };

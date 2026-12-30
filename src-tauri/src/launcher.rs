@@ -898,7 +898,8 @@ pub fn launch(app: &AppHandle, game: &Game, curtain_hold_ms: Option<u64>,
     #[cfg(windows)]
     if resolved.is_none() { crate::in_game::look_at(app, &game.id); }
     #[cfg(windows)]
-    if resolved.is_none() && !game.is_app() && game.site.is_none() && game.emulation_platform.is_none() {
+    if resolved.is_none() && !game.is_app() && game.site.is_none() && game.emulation_platform.is_none()
+        && !crate::moonlight_library::stream_id(&game.source_id) {
         let state = app.state::<AppState>();
         let enabled = state.user.lock().unwrap_or_else(|error| error.into_inner()).settings.aster.as_ref()
             .and_then(|prefs| prefs.get("gameDualSenseAsXbox")).and_then(|games| games.get(&game.id))
@@ -1233,7 +1234,7 @@ pub fn launch(app: &AppHandle, game: &Game, curtain_hold_ms: Option<u64>,
     // from here, so the game it starts is the game (game_process.rs).
     #[cfg(windows)]
     if let (Some(process), Launch::Exe { path, .. }) = (spawned_process, &game.launch) {
-        if resolved.is_none() && game.source == "custom" && !game.source_id.starts_with("emu-")
+        if resolved.is_none() && game.source == "custom" && !game.source_id.starts_with("emu-") && !crate::moonlight_library::stream_id(&game.source_id)
             && !game.is_app() && game.site.is_none() {
             crate::game_process::follow(&game.id, process.pid, process.created, path);
         }

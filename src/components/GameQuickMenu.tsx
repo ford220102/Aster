@@ -328,7 +328,7 @@ function GameMenuPages({ game, onClose }: { game: Game; onClose: () => void }) {
   }, [appMenu, !!libraryGame, current.site]);
   const [driverNeeded, setDriverNeeded] = useState<ControllerDriverId | null>(null);
   const [padDefault, setPadDefault] = useState<{ id: string; enabled: boolean }>();
-  const eligible = !!libraryGame && !appMenu && !isEmulatedGame && !current.emulationPlatform && !current.site;
+  const eligible = !!libraryGame && !appMenu && !isEmulatedGame && !current.emulationPlatform && !current.site && !current.sourceId.startsWith("moonlight-");
   useEffect(() => {
     if (!eligible || override != null) return;
     let active = true;
@@ -393,7 +393,7 @@ function GameMenuPages({ game, onClose }: { game: Game; onClose: () => void }) {
   }, [eligible, current.id, current.installed, current.installDir]);
   const dualSenseAsXbox = override ?? (padDefault?.id === current.id ? padDefault.enabled : undefined);
   const localPath = Boolean(libraryGame) && current.source === "custom" && current.kind !== "app"
-    && !current.sourceId.startsWith("emu-");
+    && !current.sourceId.startsWith("emu-") && !current.sourceId.startsWith("moonlight-");
   const [hovered, setHovered] = useState<string>();
   const noteId = useId();
   const detailsKey = `${current.id}:${current.catalogEditionId ?? ""}`;

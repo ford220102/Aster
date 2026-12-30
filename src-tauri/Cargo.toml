@@ -188,6 +188,10 @@ windows-sys = { version = "0.60", features = [
 ] }
 
 [patch.crates-io]
+# RUSTSEC-2024-0429: official gtk-rs PR #1343 backport, same glib 0.18.5 API.
+# Original crates.io checksum and exact MIT-licensed source provenance recorded in vendor/glib-0.18.5/ASTER-BACKPORT.md.
+# This source repair does NOT change the published advisory's affected version range.
+glib = { path = "vendor/glib-0.18.5" }
 # Upstream merged PR #3: ringbuf >=0.5.2; pinned until a new released librqbit-utp is available.
 librqbit-utp = { git = "https://github.com/ikatson/librqbit-utp", rev = "06e1c53c8df6edb2830d6aab64a6d4bed8479908" }
 # WebView2 can dispatch DestroyWindow from inside a new view constructor.

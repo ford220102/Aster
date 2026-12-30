@@ -1,0 +1,11 @@
+# Aster local GLib 0.18.5 backport
+- Original: crates.io glib 0.18.5 (unchanged public API and crate version).
+- Original published crate SHA-256: `233daaf6e83ae6a12a52055f568f9d7cf4671dabb78ff9560ab6da230ce00ee5`.
+- Upstream source commit: `42b9caf98e03ded086362d9653ca58fe94dc8658`.
+- Original source Git blob: `b4061728a4411c660fce776da67cdc4bc637e757` (src/variant_iter.rs).
+- Exact official upstream fix: https://github.com/gtk-rs/gtk-rs-core/pull/1343 (merged).
+- Patch SHA-256: `430e067626717bf08d3e0af470824dbe0a59b232e924be8409c55b2faab80ffc`.
+- Patched src/variant_iter.rs SHA-256: `a0f5ee8acb8faa089bcdfbc9a57372609fce7654026ccef7d9a224d05a654ccc`.
+- Copyright and MIT license retained verbatim: LICENSE and COPYRIGHT are upstream Git blobs `64a801a7baf36086abdeef709e60b2c062d584d1` and `aabc43fe2c90345b52634bd0c73c7fd423eb4848`.
+- The only executable source changes are the two upstream mutability/out-pointer corrections. No API, feature, or dependency version changes to the glib source.
+- RustSec RUSTSEC-2024-0429 still describes the published 0.18.5 release as affected. This local backport is NOT a published fixed version and must not be used to suppress or conceal the advisory.

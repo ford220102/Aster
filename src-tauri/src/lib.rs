@@ -161,6 +161,7 @@ mod kodi_bitstream;
 mod cinema_transcode;
 mod runtime_icon;
 mod folder_import;
+mod moonlight_library;
 mod linked_folders;
 mod external_stores;
 mod playtime_sync;
@@ -4386,6 +4387,8 @@ pub fn run() {
             playtime::game_playtime,
             scan_game_folder,
             import_game_folder,
+            moonlight_library::list_moonlight_apps,
+            moonlight_library::import_moonlight_apps,
             linked_folders::list_linked_game_folders,
             linked_folders::link_game_folder,
             linked_folders::preview_linked_game_folder,
