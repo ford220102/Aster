@@ -50,6 +50,34 @@ jobs:
       - name: Node regression tests
         if: success() || failure()
         run: node --test
-      - name: Rust test suite (Windows)
-        if: success() || failure()
-        run: cargo test --locked --manifest-path src-tauri/Cargo.toml
+      - name: Rust source tests (Windows, without installer-only Cemu resource)
+        shell: pwsh
+        run: |
+          $path = 'src-tauri/tauri.conf.json'
+          $original = Get-Content -LiteralPath $path -Raw
+          $config = $original | ConvertFrom-Json -AsHashtable
+          $key = '../../work/package-resources/CemuReady-2.6'
+          if (!$config.bundle.resources.Contains($key)) { throw 'Expected Cemu resource mapping changed; review test configuration' }
+          try {
+            $config.bundle.resources.Remove($key)
+            $config | ConvertTo-Json -Depth 100 | Set-Content -LiteralPath $path -Encoding utf8
+            cargo test --locked --manifest-path src-tauri/Cargo.toml
+            if ($LASTEXITCODE -ne 0) { throw "Rust tests failed: $LASTEXITCODE" }
+          } finally {
+            [System.IO.File]::WriteAllText((Resolve-Path $path).Path, $original, [System.Text.UTF8Encoding]::new($false))
+            git restore -- $path
+          }
+      - name: Full installer resource gate (not an MSI build)
+        if: always()
+        shell: pwsh
+        run: |
+          $config = Get-Content -LiteralPath 'src-tauri/tauri.conf.json' -Raw | ConvertFrom-Json -AsHashtable
+          $missing = @()
+          foreach ($key in $config.bundle.resources.Keys) {
+            if (!(Test-Path -LiteralPath (Join-Path 'src-tauri' $key))) { $missing += $key }
+          }
+          if ($missing.Count) {
+            $missing | ForEach-Object { Write-Host "::error::Missing installer resource: $_" }
+            throw 'Full installer resources unavailable; release remains blocked'
+          }
+          Write-Host 'Resource paths exist; integrity and MSI qualification are still required.'
