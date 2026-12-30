@@ -4,8 +4,8 @@ use byteorder::{BigEndian, ByteOrder, WriteBytesExt};
 use hmac::{Hmac, Mac};
 use protobuf::Message;
 use rand::RngCore;
-use rsa::{BigUint, Pkcs1v15Sign, RsaPublicKey};
-use sha1::{Digest, Sha1};
+use ring::signature::{RsaPublicKeyComponents, RSA_PKCS1_2048_8192_SHA1_FOR_LEGACY_USE_ONLY};
+use sha1::Sha1;
 use thiserror::Error;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio_util::codec::{Decoder, Framed};
@@ -72,26 +72,11 @@ pub async fn handshake<T: AsyncRead + AsyncWrite + Unpin>(
         .gs_signature()
         .to_owned();
 
-    // Prevent man-in-the-middle attacks: check server signature
-    let n = BigUint::from_bytes_be(&SERVER_KEY);
-    let e = BigUint::new(vec![65537]);
-    let public_key = RsaPublicKey::new(n, e).map_err(|_| {
-        io::Error::new(
-            io::ErrorKind::InvalidData,
-            HandshakeError::VerificationFailed,
-        )
+    // Prevent man-in-the-middle attacks: the pinned public key and wire signature
+    // are unchanged. ring hashes the original message once during verification.
+    verify_signature(&SERVER_KEY, &remote_key, &remote_signature).map_err(|_| {
+        io::Error::new(io::ErrorKind::InvalidData, HandshakeError::VerificationFailed)
     })?;
-
-    let hash = Sha1::digest(&remote_key);
-    let padding = Pkcs1v15Sign::new::<Sha1>();
-    public_key
-        .verify(padding, &hash, &remote_signature)
-        .map_err(|_| {
-            io::Error::new(
-                io::ErrorKind::InvalidData,
-                HandshakeError::VerificationFailed,
-            )
-        })?;
 
     // OK to proceed
     let shared_secret = local_keys.shared_secret(&remote_key);
@@ -101,6 +86,24 @@ pub async fn handshake<T: AsyncRead + AsyncWrite + Unpin>(
     client_response(&mut connection, challenge).await?;
 
     Ok(codec.framed(connection))
+}
+
+// The existing server protocol uses PKCS#1 v1.5 with SHA-1. This is only public-key
+// verification of that legacy wire protocol, not a new signing or encryption scheme.
+fn verify_signature(modulus: &[u8], message: &[u8], signature: &[u8]) -> Result<(), ring::error::Unspecified> {
+    const EXPONENT: &[u8] = &[0x01, 0x00, 0x01]; // 65537
+    RsaPublicKeyComponents { n: modulus, e: EXPONENT }
+        .verify(&RSA_PKCS1_2048_8192_SHA1_FOR_LEGACY_USE_ONLY, message, signature)
+}
+
+// A peer supplies this length before authentication. Reject both invalid small
+// headers and unusually large packets before subtraction or allocating memory.
+const MAX_HANDSHAKE_PACKET: usize = 1024 * 1024;
+fn handshake_body_length(size: usize) -> io::Result<usize> {
+    if !(4..=MAX_HANDSHAKE_PACKET).contains(&size) {
+        return Err(io::Error::new(io::ErrorKind::InvalidData, HandshakeError::InvalidLength));
+    }
+    Ok(size - 4)
 }
 
 async fn client_hello<T>(connection: &mut T, gc: Vec<u8>) -> io::Result<Vec<u8>>
@@ -228,7 +231,7 @@ where
 {
     let header = read_into_accumulator(connection, 4, acc).await?;
     let size = BigEndian::read_u32(header) as usize;
-    let data = read_into_accumulator(connection, size - 4, acc).await?;
+    let data = read_into_accumulator(connection, handshake_body_length(size)?, acc).await?;
     let message = M::parse_from_bytes(data)?;
     Ok(message)
 }
@@ -267,4 +270,35 @@ fn compute_keys(shared_secret: &[u8], packets: &[u8]) -> io::Result<(Vec<u8>, Ve
         data[0x14..0x34].to_vec(),
         data[0x34..0x54].to_vec(),
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use base64::{engine::general_purpose::STANDARD, Engine};
+
+    // Test-only 2048-bit RSA public key and signature generated with OpenSSL.
+    // The test private key was discarded; this is not the Spotify server key.
+    #[test]
+    fn legacy_server_signature_verification_keeps_its_protocol() {
+        let n = STANDARD.decode("uhnJE82XQnlqx0FRxU5Laj8cj2baeJGidx+Ear5DdpzPxev/0O407pPL5OgfHhsPF7u4g6OJwszdKe9n73/qM42HyxqyHuFpWkUkhUyRPe6sp1lTnOZgwcjqVeSBAezADeQRskH1bUTjI2DBtld22Y6MBLwK6/NavGUMyVqLzEdXrRVVGc8RgS+9hTuwwSGcyzf8hf/xBTlR5bxiaGH7NOQN6fUd/+MviZBs768mZFsUMyarUfjlln1ibMipPaCIAS6kmDFGw7/w4jpJ00FrEF8bPXh/MfdzRR1QKsmR4Q6qE8QEjWT2tULZZXLG6tVHuwEpwuu9eBJBUEG3ioapUQ==").unwrap();
+        let sig = STANDARD.decode("CkyBRyW3B3zqKN3onj1+ZYzG4QlR6t4V9snblKozA0zTpF4Qk4Jmo1d5JMpbZvaKFDqiikdX+tC4Id8uZZzawe0BURD+ZdXEoqY/mYcj/rjb6Fsx4xXQcN9b6rbLlDB18XRUVLU2P57rDpkp5zCyyeB6h1cSylnV1bx00SXSCenK3KBaeNCF0NneCF+z+4VTwWB1MWKWHn1XiSJrLcosjIac2Lm/CCmNL+3Bs/ieMXEdcn8bxNyf5frQ25gSUcHMlTf5GK8O1AguUDHl+Za4xevI0C5LQh0oiU+rsrtSQKGcPOTb7KsSkaU+/RzASGXA0vu0hQi0Be2zFwWpnBpGyg==").unwrap();
+        let msg = b"Aster legacy signature test fixture only";
+        assert!(verify_signature(&n, msg, &sig).is_ok());
+        assert!(verify_signature(&n, b"tampered test message", &sig).is_err());
+        let mut bad = sig.clone();
+        bad[0] ^= 1;
+        assert!(verify_signature(&n, msg, &bad).is_err());
+        assert!(verify_signature(&n, msg, &sig[..255]).is_err());
+    }
+
+    #[test]
+    fn packet_length_is_bounded_before_allocating() {
+        assert_eq!(handshake_body_length(4).unwrap(), 0);
+        assert_eq!(handshake_body_length(512).unwrap(), 508);
+        assert_eq!(handshake_body_length(MAX_HANDSHAKE_PACKET).unwrap(), MAX_HANDSHAKE_PACKET - 4);
+        for size in [0, 1, 3, MAX_HANDSHAKE_PACKET + 1, u32::MAX as usize] {
+            assert!(handshake_body_length(size).is_err());
+        }
+    }
 }

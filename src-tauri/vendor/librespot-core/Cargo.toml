@@ -194,8 +194,9 @@ version = "0.9"
 features = ["thread_rng"]
 default-features = false
 
-[dependencies.rsa]
-version = "0.9"
+# Use the already-locked verifier for public-key signatures only.
+[dependencies.ring]
+version = "=0.17.14"
 
 [dependencies.serde]
 version = "1.0"
