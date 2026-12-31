@@ -10,6 +10,7 @@ import os
 from pathlib import Path
 import re
 import struct
+import stat
 import subprocess
 import tempfile
 
@@ -66,6 +67,65 @@ def embedded_payloads(aster_exe: Path, library: Path, enter: Path):
         for path in (library, enter):
             require(data.find(path.read_bytes()) >= 0, f"Packaged Aster executable lacks exact embedded {path.name}")
     return evidence
+
+
+BUILD_HASH = re.compile(r"[0-9a-f]{16}\Z")
+LEGACY_BUILD = re.compile(r"aster-[0-9a-f]{16}\Z")
+HELPERS = ("aster_in_game_32.dll", "aster_in_game_32.exe")
+
+
+def plain_path(path, directory):
+    path = Path(path).absolute()
+    require(".." not in path.parts, "Ambiguous release path")
+    for node in (*reversed(path.parents), path):
+        info = node.lstat()
+        require(not stat.S_ISLNK(info.st_mode) and not (getattr(info, "st_file_attributes", 0) & 0x400),
+                f"Release path link/reparse refused: {node.name}")
+        require(stat.S_ISDIR(info.st_mode) if node != path or directory else stat.S_ISREG(info.st_mode),
+                f"Unexpected release path type: {node.name}")
+    return path
+
+
+def select_release_pair(release):
+    """Recognize only Cargo's legacy and observed package/hash OUT_DIR layouts.
+
+    Require one complete pair from one actual release-build directory, and
+    strict PE + exact bytes embedded in the just-built release Aster executable.
+    A second complete/partial pair is ambiguous, even if its bytes are equal.
+    """
+    release = plain_path(release, True)
+    build = plain_path(release / "build", True)
+    candidates = []
+    directories = []
+    for child in sorted(build.iterdir()):
+        if LEGACY_BUILD.fullmatch(child.name):
+            directories.append(plain_path(child, True))
+        elif child.name == "aster":
+            package = plain_path(child, True)
+            directories.extend(plain_path(unit, True) for unit in sorted(package.iterdir())
+                               if BUILD_HASH.fullmatch(unit.name))
+    print("X86_RELEASE_UNITS " + json.dumps([str(unit.relative_to(release)) for unit in directories]), flush=True)
+    for directory in directories:
+        out = directory / "out"
+        if not os.path.lexists(out):
+            continue  # Cargo also has a compilation unit for the build script.
+        out = plain_path(out, True)
+        present = [name for name in HELPERS if os.path.lexists(out / name)]
+        if present:
+            candidates.append((out, present))
+    print("X86_RELEASE_CANDIDATES " + json.dumps([
+        {"out": str(out.relative_to(release)), "present": present}
+        for out, present in candidates]), flush=True)
+    require(len(candidates) == 1 and tuple(candidates[0][1]) == HELPERS,
+            "No unique complete actual release x86 build pair")
+    out = candidates[0][0]
+    library, enter = [plain_path(out / name, False) for name in HELPERS]
+    aster_exe = plain_path(release / "aster.exe", False)
+    proof = embedded_payloads(aster_exe, library, enter)
+    return library, enter, {"status": "PASS_RELEASE_EMBEDDED_X86_PAIR",
+                            "layout": "package/hash" if out.parent.parent.name == "aster" else "package-hash",
+                            "relative_out_dir": str(out.relative_to(release)),
+                            "pe": proof}
 
 
 def long_name(name):
@@ -258,15 +318,20 @@ def verify(msi, library, enter, source):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--msi", type=Path, required=True)
-    parser.add_argument("--dll32", type=Path, required=True)
-    parser.add_argument("--exe32", type=Path, required=True)
+    parser.add_argument("--release", type=Path, required=True)
     parser.add_argument("--source", type=Path, required=True)
     parser.add_argument("--out", type=Path, required=True)
     args = parser.parse_args()
     require(os.environ.get("GITHUB_ACTIONS") == "true" and os.environ.get("RUNNER_OS") == "Windows"
             and os.environ.get("GITHUB_REPOSITORY") == "ford220102/Aster"
             and os.environ.get("GITHUB_REF") == "refs/heads/qa/windows-qual-a63cbb5-20261230", "CI-only MSI inspection")
-    evidence = verify(args.msi, args.dll32, args.exe32, args.source)
+    expected_release = Path(os.environ["CARGO_TARGET_DIR"]) / "x86_64-pc-windows-msvc" / "release"
+    require(args.release.absolute() == expected_release.absolute(), "Unexpected exact release target")
+    library, enter, release_proof = select_release_pair(args.release)
+    evidence = verify(args.msi, library, enter, args.source)
+    # Compare both exact helper identities from the release EXE and MSI cabinet.
+    require(evidence["pe"][:2] == release_proof["pe"][:2], "MSI helper identity differs from release pair")
+    evidence["release_helpers"] = release_proof
     require(not args.out.exists(), "Existing evidence file")
     args.out.write_text(json.dumps(evidence, indent=2) + "\n", encoding="utf-8")
     print(json.dumps(evidence, indent=2))

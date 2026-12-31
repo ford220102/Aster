@@ -97,6 +97,12 @@ class WorkflowPolicy(unittest.TestCase):
         self.assertIn("source_metadata_receipt_sha256=$sourceReceiptHash",BUILD)
         self.assertIn("package_tracked_clean=$true",BUILD)
         self.assertNotIn("git restore",BUILD.lower())
+    def test_release_x86_selection_uses_exact_fresh_target(self):
+        self.assertIn("Unexpected pre-existing release target",BUILD)
+        self.assertLess(BUILD.index("Unexpected pre-existing release target"),BUILD.index("'--bundles','msi'"))
+        self.assertIn("'--msi',$msi,'--release',$release,'--source',$root",BUILD)
+        self.assertNotIn("build/aster-*/out/aster_in_game_32",BUILD)
+        self.assertIn("PASS_RELEASE_EMBEDDED_X86_PAIR",BUILD)
     def test_unsigned_not_release_and_success_only_artifact(self):
         self.assertIn('contents: read',WORKFLOW);self.assertNotIn('contents: write',WORKFLOW);self.assertNotIn('gh release',WORKFLOW+BUILD);self.assertIn("'--no-sign'",BUILD);self.assertIn('bundle.createUpdaterArtifacts -ne $false',BUILD);self.assertIn('Get-AuthenticodeSignature',BUILD)
         upload=self.cut('- name: Retain verified unsigned QA artifacts','- name: Report installer limitations');self.assertIn("steps.package.conclusion == 'success'",upload);self.assertIn('retention-days: 1',upload);self.assertIn('if-no-files-found: error',upload)

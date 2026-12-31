@@ -3,7 +3,7 @@ from pathlib import Path
 import struct
 import tempfile
 import unittest
-from verify_msi import FFMPEG_NAME, FFMPEG_PIN, PE32, PE64, directory_path, embedded_payloads, media_for, pe_identity, target_rows
+from verify_msi import FFMPEG_NAME, FFMPEG_PIN, PE32, PE64, directory_path, embedded_payloads, media_for, pe_identity, target_rows, select_release_pair, plain_path
 
 
 def fixture(machine, dll, payload=b""):
@@ -57,6 +57,107 @@ class Evidence(unittest.TestCase):
         bad = self.file("bad.exe",fixture(PE64,False,dll.read_bytes()))
         with self.assertRaises(ValueError):
             embedded_payloads(bad,dll,exe)
+
+    def release_fixture(self, layout="modern", suffix="f8b336edd9abebe6", library=None, enter=None):
+        release = self.root / "x86_64-pc-windows-msvc" / "release"
+        unit = release / "build" / ("aster-" + suffix) if layout == "legacy" else release / "build" / "aster" / suffix
+        out = unit / "out"
+        out.mkdir(parents=True, exist_ok=True)
+        library = library if library is not None else fixture(PE32, True, b"actual-library-fixture")
+        enter = enter if enter is not None else fixture(PE32, False, b"actual-enter-fixture")
+        (out / "aster_in_game_32.dll").write_bytes(library)
+        (out / "aster_in_game_32.exe").write_bytes(enter)
+        (release / "aster.exe").write_bytes(fixture(PE64, False, library + enter))
+        return release, out
+
+    def test_modern_cargo_layout_old_pattern_misses_real_pair(self):
+        release, out = self.release_fixture()
+        self.assertEqual(list(release.glob("build/aster-*/out/aster_in_game_32.dll")), [])
+        lib, exe, proof = select_release_pair(release)
+        self.assertEqual(lib.parent, out)
+        self.assertEqual(exe.parent, out)
+        self.assertEqual(proof["layout"], "package/hash")
+        self.assertEqual(proof["status"], "PASS_RELEASE_EMBEDDED_X86_PAIR")
+        self.assertEqual([x["machine"] for x in proof["pe"]], ["0x014c","0x014c","0x8664"])
+
+    def test_legacy_cargo_layout_remains_supported(self):
+        release, out = self.release_fixture(layout="legacy")
+        self.assertEqual(len(list(release.glob("build/aster-*/out/aster_in_game_32.dll"))), 1)
+        lib, exe, proof = select_release_pair(release)
+        self.assertEqual((lib.parent, exe.parent, proof["layout"]), (out,out,"package-hash"))
+
+    def test_duplicate_pairs_even_identical_are_refused(self):
+        release, _ = self.release_fixture()
+        self.release_fixture(layout="legacy", suffix="0123456789abcdef")
+        with self.assertRaisesRegex(ValueError, "unique complete"):
+            select_release_pair(release)
+
+    def test_split_pair_or_partial_pair_is_refused(self):
+        release, first = self.release_fixture()
+        _, second = self.release_fixture(suffix="0123456789abcdef")
+        (first / "aster_in_game_32.exe").unlink()
+        (second / "aster_in_game_32.dll").unlink()
+        with self.assertRaisesRegex(ValueError, "unique complete"):
+            select_release_pair(release)
+
+    def test_foreign_or_invalid_hash_layout_is_refused(self):
+        release, _ = self.release_fixture(suffix="not-a-cargo-hash")
+        with self.assertRaisesRegex(ValueError, "unique complete"):
+            select_release_pair(release)
+        # Foreign package with exact helper names never qualifies.
+        foreign = release / "build" / "foreign-0123456789abcdef" / "out"
+        foreign.mkdir(parents=True)
+        for name in ("aster_in_game_32.dll", "aster_in_game_32.exe"):
+            (foreign/name).write_bytes(fixture(PE32,name.endswith(".dll")))
+        with self.assertRaisesRegex(ValueError, "unique complete"):
+            select_release_pair(release)
+
+    def test_wrong_architecture_and_placeholder_refused(self):
+        release, out = self.release_fixture(library=b"")
+        with self.assertRaisesRegex(ValueError, "Missing/empty PE"):
+            select_release_pair(release)
+        release, out = self.release_fixture(library=fixture(PE64, True))
+        with self.assertRaisesRegex(ValueError, "architecture"):
+            select_release_pair(release)
+
+    def test_stale_pair_not_embedded_in_actual_release_exe_refused(self):
+        release, out = self.release_fixture()
+        (release/"aster.exe").write_bytes(fixture(PE64,False,b"unrelated executable"))
+        with self.assertRaisesRegex(ValueError, "lacks exact embedded"):
+            select_release_pair(release)
+
+    def test_unrelated_build_script_unit_without_out_not_ambiguous(self):
+        release, out = self.release_fixture()
+        (release/"build"/"aster"/"0123456789abcdef"/"out").mkdir(parents=True)
+        (release/"build"/"aster"/"0123456789abcdef"/"out"/"aster.exe").write_bytes(fixture(PE64,False))
+        lib, exe, proof = select_release_pair(release)
+        self.assertEqual(lib.parent,out)
+
+    def test_release_helper_link_or_reparse_refused(self):
+        release, out = self.release_fixture()
+        helper=out/"aster_in_game_32.dll"
+        other=self.root/"other.dll"
+        other.write_bytes(helper.read_bytes())
+        helper.unlink()
+        try:
+            helper.symlink_to(other)
+        except OSError:
+            # Windows may not grant symlink creation: exercise actual admission
+            # with a synthetic reparse attribute and the same ordinary path.
+            helper.write_bytes(other.read_bytes())
+            from unittest.mock import patch
+            from types import SimpleNamespace
+            original=Path.lstat
+            def mock_lstat(path):
+                st=original(path)
+                if path == helper:
+                    return SimpleNamespace(st_mode=st.st_mode, st_file_attributes=0x400)
+                return st
+            with patch.object(Path,"lstat",mock_lstat), self.assertRaisesRegex(ValueError,"link/reparse"):
+                plain_path(helper,False)
+            return
+        with self.assertRaisesRegex(ValueError,"link/reparse"):
+            select_release_pair(release)
 
     def test_reject_out_of_bounds_pe_raw_sections(self):
         data = bytearray(fixture(PE32,False,b"x"))

@@ -109,20 +109,19 @@ try {
     if ($proof.status -cne 'PASS_EXACT_FFMPEG_OBJECT' -or $proof.size -ne 110590976 -or $proof.sha256 -cne 'ed8f66cb877087a96f5bbb40a2944f0e764f2ad8870d5cb647360d912e62bc07' -or $proof.lfs_fetched -or $proof.installer_executed -or $proof.ffmpeg_executed) { throw 'FFmpeg real object not qualified' }
     $missing = @($cfg.bundle.resources.Keys | Where-Object { !(Test-Path -LiteralPath (Join-Path 'src-tauri' $_)) })
     if ($missing.Count) { throw ('Missing installer resources: ' + ($missing -join ', ')) }
+    # A previous build target is never accepted as release evidence.
+    if (Test-Path -LiteralPath $env:CARGO_TARGET_DIR) { throw 'Unexpected pre-existing release target' }
     # Existing immutable bundle targets and release profile; no updater config or signing key changes.
     Run-Logged 'npm.cmd' @('run','tauri','--','build','--target','x86_64-pc-windows-msvc','--bundles','msi','--ci','--no-sign','--','--locked') 'tauri-msi.log'
     $release = Join-Path $env:CARGO_TARGET_DIR 'x86_64-pc-windows-msvc/release'
     $msis = @(Get-ChildItem -LiteralPath (Join-Path $release 'bundle/msi') -Filter '*.msi' -File)
     if ($msis.Count -ne 1) { throw 'Expected exactly one actual release-profile MSI' }
-    $dll32 = @(Get-ChildItem -Path (Join-Path $release 'build/aster-*/out/aster_in_game_32.dll') -File)
-    $exe32 = @(Get-ChildItem -Path (Join-Path $release 'build/aster-*/out/aster_in_game_32.exe') -File)
-    if ($dll32.Count -ne 1 -or $exe32.Count -ne 1 -or $dll32[0].DirectoryName -cne $exe32[0].DirectoryName) { throw 'No unique actual release x86 build pair' }
     $msi = Join-Path $artifacts ("Aster-$version-x64-WRAPPER-PAYLOAD-QA-UNSIGNED.msi")
     Copy-Item -LiteralPath $msis[0].FullName -Destination $msi
     $inspection = Join-Path $artifacts 'msi-cabinet-evidence.json'
-    Run-Logged 'python' @('-B','.github/scripts/aster-installer/verify_msi.py','--msi',$msi,'--dll32',$dll32[0].FullName,'--exe32',$exe32[0].FullName,'--source',$root,'--out',$inspection) 'msi-readonly.log'
+    Run-Logged 'python' @('-B','.github/scripts/aster-installer/verify_msi.py','--msi',$msi,'--release',$release,'--source',$root,'--out',$inspection) 'msi-readonly.log'
     $verified = Get-Content -LiteralPath $inspection -Raw | ConvertFrom-Json
-    if ($verified.status -cne 'PASS_MSI_CABINET_READONLY' -or @($verified.cemu).Count -ne 5 -or @($verified.pe).Count -ne 4 -or !$verified.packaged_common_controls_manifest -or $verified.ffmpeg.sha256 -cne $proof.sha256 -or $verified.ffmpeg.size -ne $proof.size) { throw 'MSI payload qualification incomplete' }
+    if ($verified.status -cne 'PASS_MSI_CABINET_READONLY' -or $verified.release_helpers.status -cne 'PASS_RELEASE_EMBEDDED_X86_PAIR' -or @($verified.cemu).Count -ne 5 -or @($verified.pe).Count -ne 4 -or !$verified.packaged_common_controls_manifest -or $verified.ffmpeg.sha256 -cne $proof.sha256 -or $verified.ffmpeg.size -ne $proof.size) { throw 'MSI payload qualification incomplete' }
     $setup = Join-Path $artifacts ("Aster-Setup-$version-x64-QA-UNSIGNED.exe")
     Run-Logged 'powershell.exe' @('-NoProfile','-STA','-File','src-tauri/setup/Test-ExternalBinaries.ps1','-Msi',$msi) 'external-pin-test.log'
     Run-Logged 'powershell.exe' @('-NoProfile','-STA','-File','src-tauri/setup/Build.ps1','-Msi',$msi,'-Output',$setup) 'setup-wrapper.log'
