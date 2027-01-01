@@ -16,8 +16,15 @@ export const externalInstall = (source: Source) => source === "gog" || source ==
 export const throughLauncher = (source: Source) => source === "recomp" || source === "hydra" || source === "kryoto" || source === "ascendara";
 
 const launcherName = (source: Source) => source === "ea" ? "EA app" : source === "ubisoft" ? "Ubisoft Connect"
-  : throughLauncher(source) ? SOURCE_NAME[source] : undefined;
+  : source === "battlenet" ? "Battle.net" : throughLauncher(source) ? SOURCE_NAME[source] : undefined;
 export const launcherTracksInstall = (game: Game) => !game.managedInstall && (game.source === "ea" || game.source === "ubisoft");
+
+// Tell the player before opening a required publisher client, not only after installation starts.
+export function publisherInstallNotice(game: Pick<Game, "source" | "installed" | "managedInstall">, installing: boolean) {
+  if (installing || game.installed || game.managedInstall) return undefined;
+  return game.source === "ea" ? t("This game is installed and played through the EA app")
+    : game.source === "battlenet" ? t("This game is installed and played through another store's app") : undefined;
+}
 
 export function canStopLauncherWait(game: Game, install: InstallProgress) {
   return launcherTracksInstall(game) && (install.state === "client" || install.state === "installing");

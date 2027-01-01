@@ -78,6 +78,7 @@ interface State {
   gameAssociationRevisions: Record<string, number>;
   /** The game whose download the player is being asked about cancelling. */
   cancelAsk: string | null;
+  clientInstallAsk: string | null;
   /** The Ubisoft game waiting for an account to install with (StoreAccountPrompt). */
   accountAsk: string | null;
   /** The game whose install dialog (folder and language) is open on its page. */
@@ -170,6 +171,7 @@ export const useStore = create<State>(() => ({
   watching: false,
   appInFront: false,
   cancelAsk: null,
+  clientInstallAsk: null,
   accountAsk: null,
   installAsk: null,
   uninstalling: [],
@@ -315,6 +317,25 @@ async function refreshLibrary() {
   } finally {
     finishLibraryRead();
   }
+}
+// An account import adds games that were not present in the local scan. Resolve their art
+// off the interactive flow, coalescing requests and doing one more pass if a new sync arrives.
+let accountArtRunning = false;
+let accountArtPending = false;
+export function refreshAccountArtwork() {
+  accountArtPending = true;
+  if (accountArtRunning) return;
+  accountArtRunning = true;
+  void (async () => {
+    try {
+      while (accountArtPending) {
+        accountArtPending = false;
+        try {
+          if (await api.resolveArt()) await refreshLibrary();
+        } catch { /* A pending account sync must still get its own pass; artwork is optional. */ }
+      }
+    } finally { accountArtRunning = false; }
+  })();
 }
 const get = useStore.getState;
 
@@ -882,6 +903,7 @@ export function closeSetup() {
     signInExpired: false,
     gameMenu: null,
     cancelAsk: null,
+    clientInstallAsk: null,
     accountAsk: null,
     installAsk: null,
     focusId: null,
@@ -1467,9 +1489,10 @@ async function launchSelected(game: Game, origin?: ActivityOrigin, details = fal
     if (game.managedInstall || game.source === "steam") return set({ detailsId: game.id, installAsk: { id: game.id, anyway: true } });
     if (askStoreAccount(game)) return;
     if (externalInstall(game.source)) {
-      toast(t("Opening {store} to install {name}", { store: sourceLabel(game), name: game.name }));
       return startInstall(game, true, undefined, undefined, origin);
     }
+    // Game Pass partner titles may open an external publisher window. Ask first.
+    if (isCatalog(game) && game.tags?.includes("external")) return set({ clientInstallAsk: game.id });
     // Its page says whether it's on the account, and installs it or opens the Xbox app.
     if (game.source === "xbox" && !isCatalog(game)) return set({ detailsId: game.id });
     // The store's own installer takes it from here; nothing to launch or track yet.
@@ -1785,6 +1808,7 @@ export function wireEvents() {
     }),
     api.on("linked-library-refreshed", () => {
       void refreshLibrary().catch(() => {});
+      refreshAccountArtwork();
     }),
     api.on("emulator-startup-failed", (id) => {
       if (typeof id !== "string") return;
@@ -1846,11 +1870,16 @@ export function askStoreAccount(game: Game) {
   return true;
 }
 
-/** Ubisoft Connect installs it: the player chose it, or Aster's own install of this game didn't work. */
+/** Publisher client installs it only after the player has explicitly chosen that route. */
 export function installThroughClient(id: string) {
   const game = gameById(id);
   set({ accountAsk: null });
   if (!game || game.installed) return;
+  if (get().settings?.aster?.allowExternalInstallClient !== true) return set({ clientInstallAsk: id });
+  if (isCatalog(game) && game.tags?.includes("external")) {
+    void api.launchGame(game.id).catch(error => toast(errorText(error), "warn"));
+    return;
+  }
   toast(t("Opening {store} to install {name}", { store: sourceLabel(game), name: game.name }));
   void startInstall(game, true, undefined, { client: true });
 }
@@ -1865,6 +1894,7 @@ const ubisoftClientFallback = new Set(["ubisoft.unavailable", "ubisoft.no_downlo
 export async function installWithAccount(id: string) {
   await linkUbisoftAccount();
   set({ games: await api.getLibrary(false) });
+  refreshAccountArtwork();
   // Closed or changed while the sign-in was open: the account stays, nothing starts.
   if (get().accountAsk !== id) return;
   const game = gameById(id);
@@ -1874,11 +1904,20 @@ export async function installWithAccount(id: string) {
   set({ detailsId: id, installAsk: { id, anyway: true } });
 }
 
+// Track each asynchronous access check separately from progress rows, which cancellation can replace.
+const pendingInstallAccess = new Map<string, symbol>();
+
 /** Windows downloads any game it's asked to, and only refuses it at launch, so this asks first. */
 export async function startInstall(game: Game, anyway = false, chosen?: string[], options?: StoreInstallChoice, origin?: ActivityOrigin): Promise<void> {
   if (isCatalog(game) && game.tags?.includes("external")) return launchSelected(game, origin);
   const previous = get().installs[game.id];
   if (previous && previous.state !== "paused") return;
+  if (options?.client && get().settings?.aster?.allowExternalInstallClient !== true) {
+    return set({ clientInstallAsk: game.id });
+  }
+  if (!game.installed && !game.managedInstall && externalInstall(game.source) && !options?.client) {
+    return set({ clientInstallAsk: game.id });
+  }
   // Absence from a startup scan can mean a disconnected library. Replace
   // an abandoned date only on a new, explicit Steam destination choice.
   const newSteamInstall = game.source === "steam" && !previous && !!options?.location;
@@ -1894,12 +1933,15 @@ export async function startInstall(game: Game, anyway = false, chosen?: string[]
   } } }));
   rememberInstalls();
   const pending = get().installs[game.id];
+  const accessRequest = Symbol();
+  pendingInstallAccess.set(game.id, accessRequest);
   const denied = !anyway && (await checkAccess(game)) === false;
-  if (game.source === "steam" && get().installs[game.id] !== pending) return;
-  if (denied) return dropInstall(game.id);
-  // Cancel pressed while access was being checked: the download must not start after it.
+  // A canceled title can be requested again with a different location or DLC while the first check waits.
+  if (pendingInstallAccess.get(game.id) !== accessRequest) return;
+  pendingInstallAccess.delete(game.id);
   const now = get().installs[game.id];
-  if (!now || now.state === "canceling") return dropInstall(game.id);
+  if (now !== pending && (game.source === "steam" || (now && now.state !== "canceling"))) return;
+  if (denied || !now || now.state === "canceling") return dropInstall(game.id);
   try {
     if (origin && !previous && get().installs[game.id]) rememberActivityOrigin(`install:${game.id}`, origin);
     await api.installGame(game.id, chosen, options);
@@ -2227,17 +2269,12 @@ async function installProgress(p: InstallProgress) {
       }
       return;
     }
-    // Andrea, 23 Dec: when Aster's own way doesn't work, the other program's right screen opens instead of an error.
-    if (p.state === "error" && !p.update && !game.installed && game.source === "ubisoft" && ubisoftClientFallback.has(p.errorCode ?? "")) {
-      api.log("info", `install ${game.id}: Aster's own install ended with ${p.errorCode}, Ubisoft Connect opens`);
-      return installThroughClient(game.id);
-    }
-    if (p.state === "error" && !p.update && !game.installed && game.source === "epic" && epicClientFallback.has(p.errorCode ?? "")) {
-      // Without Epic's launcher on this PC the player reads why Aster's install ended, as before.
-      void api.installGame(game.id, undefined, { client: true }).then(() => {
-        api.log("info", `install ${game.id}: Aster's own install ended with ${p.errorCode}, Epic's launcher opens`);
-        toast(t("Opening {store} to install {name}", { store: sourceLabel(game), name: game.name }));
-      }, () => toast(t("Couldn't install {name}: {error}", { name: game.name, error: errorText(p.error ?? "") }), "warn", "installs", game.id));
+    // Never open a different store window for a failed native install without a new choice.
+    if (p.state === "error" && !p.update && !game.installed &&
+      ((game.source === "ubisoft" && ubisoftClientFallback.has(p.errorCode ?? "")) ||
+       (game.source === "epic" && epicClientFallback.has(p.errorCode ?? "")))) {
+      toast(t("Couldn't install {name}: {error}", { name: game.name, error: errorText(p.error ?? "") }), "warn", "installs", game.id);
+      if (get().detailsId === game.id && !get().clientInstallAsk) set({ clientInstallAsk: game.id });
       return;
     }
     if (p.state === "error") return toast(t(game.installed ? "Couldn't update {name}: {error}" : "Couldn't install {name}: {error}",

@@ -10,6 +10,7 @@ import { ease, screenEntryDuration } from "../motion";
 import { saveSettings, toast, useStore } from "../store";
 import type { Game, StoreInstallChoice, StoreInstallOptions, XboxInstallVolume } from "../types";
 import { size } from "../util";
+import { chooseSteamInstallLibrary } from "../steamInstallDestination";
 import { AsterIcon } from "./AsterIcon";
 import { AsterLoader } from "./AsterLoader";
 import { backdropDismiss } from "./backdropDismiss";
@@ -37,6 +38,8 @@ export function StoreInstallDialog({ game, onClose, onInstall }: { game: Game; o
   const xbox = game.source === "xbox";
   const [options, setOptions] = useState<StoreInstallOptions>();
   const [location, setLocation] = useState("");
+  const [directSteamOnly, setDirectSteamOnly] = useState(true);
+  const allowClient = useStore(s => s.settings?.aster?.allowExternalInstallClient === true);
   const [free, setFree] = useState<number | null | undefined>();
   const [language, setLanguage] = useState<string | null>(null);
   const [browsing, setBrowsing] = useState(false);
@@ -70,8 +73,10 @@ export function StoreInstallDialog({ game, onClose, onInstall }: { game: Game; o
     api.storeInstallOptions(game.id, locale()).then((result) => {
       if (!live || settled.current) return;
       setOptions(result);
-      setLocation(result.location);
-      setFree(result.freeBytes ?? null);
+      const preferred = result.steamLibraries && chooseSteamInstallLibrary(result.steamLibraries,
+        useStore.getState().settings?.aster?.steamInstallFolder, result.sizeBytes);
+      setLocation(preferred?.location ?? result.location);
+      setFree(preferred ? preferred.freeBytes : result.freeBytes ?? null);
       setLanguage(result.language ?? result.languages[0] ?? null);
     }, (error) => {
       if (!live || settled.current) return;
@@ -113,9 +118,17 @@ export function StoreInstallDialog({ game, onClose, onInstall }: { game: Game; o
       }
       // The folder is suggested again for the next install, and travels with Aster's backup.
       const settings = useStore.getState().settings;
-      if (!options?.steamLibraries && settings && settings.aster?.installFolder !== location) void saveSettings({ aster: { ...settings.aster, installFolder: location } });
+      if (settings) {
+        if (options?.steamLibraries) {
+          if (options.steamLibraries.some(item => item.location === location) && settings.aster?.steamInstallFolder !== location) {
+            void saveSettings({ aster: { ...settings.aster, steamInstallFolder: location } });
+          }
+        } else if (settings.aster?.installFolder !== location) {
+          void saveSettings({ aster: { ...settings.aster, installFolder: location } });
+        }
+      }
       onClose();
-      onInstall({ location, language: language ?? undefined }, origin);
+      onInstall({ location, language: language ?? undefined, ...(game.source === "steam" && allowClient && !directSteamOnly ? { client: true } : {}) }, origin);
     });
   };
   const store = game.source === "steam" ? "Steam" : game.source === "epic" ? "Epic Games" : game.source === "gog" ? "GOG" : "Amazon Games";
@@ -164,6 +177,10 @@ export function StoreInstallDialog({ game, onClose, onInstall }: { game: Game; o
         options: options.languages.map((code) => ({ id: code, label: name(code) })),
       },
     });
+  }
+  if (options?.steamLibraries && game.source === "steam" && allowClient) {
+    rows.push({ id: "steam-direct-only", label: t("Install without the Steam window"), checked: directSteamOnly,
+      run: () => setDirectSteamOnly(value => !value) });
   }
   if (options || volume) {
     rows.push({

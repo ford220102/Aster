@@ -61,7 +61,7 @@ async fn complete_authorization(app: &AppHandle, login: Url, callback: Url) -> R
     }})()"#);
     let result = timeout(Duration::from_secs(600), async {
         loop {
-            let current = app.get_webview_window(WINDOW).ok_or("Epic sign-in cancelled")?;
+            let current = app.get_webview_window(WINDOW).ok_or("Sign-in was closed before it finished")?;
             if current.url().ok().as_ref() == Some(&callback) {
                 let (tx, mut rx) = tokio::sync::mpsc::channel(1);
                 if current.eval_with_callback(&script, move |json| {

@@ -21,7 +21,7 @@ const BATCH: usize = 20;
 /// The catalog changes a few times a month.
 pub const FRESH_SECS: i64 = 24 * 3600;
 /// Bumped when a cached catalog lacks something newer code reads (tags, genres).
-pub const FORMAT: u32 = 10;
+pub const FORMAT: u32 = 11;
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
@@ -317,6 +317,36 @@ pub fn is_under_way(catalog: &Catalog, product: &str, busy: &[String]) -> bool {
     }
 }
 
+/// Public catalog artwork accepts both absolute and scheme-relative URLs. Preserve
+/// existing resize parameters and never turn a malformed URL into a local file.
+pub(crate) fn store_image_url(raw: &str, width: u32) -> Option<String> {
+    let address = if raw.starts_with("//") { format!("https:{raw}") } else { raw.to_owned() };
+    let mut url = reqwest::Url::parse(&address).ok()?;
+    let host = url.host_str()?;
+    if url.scheme() != "https" || url.port().is_some() || !url.username().is_empty() || url.password().is_some()
+        || !["s-microsoft.com", "microsoft.com", "xboxlive.com"].iter().any(|domain| host == *domain || host.strip_suffix(domain).is_some_and(|p| p.ends_with('.'))) {
+        return None;
+    }
+    let params: Vec<(String, String)> = url.query_pairs().filter(|(k, _)| !k.eq_ignore_ascii_case("w"))
+        .map(|(k, v)| (k.into_owned(), v.into_owned())).collect();
+    url.set_query(None);
+    url.set_fragment(None);
+    url.query_pairs_mut().extend_pairs(params).append_pair("w", &width.to_string());
+    Some(url.to_string())
+}
+
+fn catalog_images(images: &[(&str, String)], purposes: &[&str], width: u32) -> Vec<String> {
+    let mut urls = Vec::new();
+    for purpose in purposes {
+        for (_, raw) in images.iter().filter(|(p, _)| p == purpose) {
+            if let Some(url) = store_image_url(raw, width) {
+                if !urls.contains(&url) { urls.push(url); }
+            }
+        }
+    }
+    urls
+}
+
 pub(crate) fn parse(p: &Value, install: &str) -> Option<(Game, Value)> {
     let id = p.get("ProductId")?.as_str()?;
     let lp = p.get("LocalizedProperties")?.get(0)?;
@@ -333,24 +363,24 @@ pub(crate) fn parse(p: &Value, install: &str) -> Option<(Game, Value)> {
         .and_then(Value::as_array)
         .map(|list| {
             list.iter()
-                .filter_map(|i| Some((i.get("ImagePurpose")?.as_str()?, format!("https:{}", i.get("Uri")?.as_str()?))))
+                .filter_map(|i| Some((i.get("ImagePurpose")?.as_str()?, i.get("Uri")?.as_str()?.to_owned())))
                 .collect()
         })
         .unwrap_or_default();
     // The store resizes on request: full-size posters and hero art run to several megabytes.
-    let image = |purpose: &str, width: u32| images.iter().find(|(p, _)| *p == purpose).map(|(_, u)| format!("{u}?w={width}"));
+    let image = |purposes: &[&str], width: u32| catalog_images(&images, purposes, width);
 
     let mut game = Game::new("xbox", pfn, name, Launch::Uri { uri: format!("{install}{id}") });
     game.id = format!("{ID_PREFIX}{id}");
     game.installed = false;
     game.size_bytes = Some(package_size(p)).filter(|n| *n > 0);
-    game.art.cover.extend(image("Poster", 600).or_else(|| image("BoxArt", 600)));
+    game.art.cover.extend(image(&["Poster", "BoxArt", "FeaturePromotionalSquareArt"], 600));
     // The store's own square picture, for players who chose square covers.
-    game.art.square_cover.extend(image("BoxArt", 600));
-    game.art.hero.extend(image("SuperHeroArt", 1920).or_else(|| image("TitledHeroArt", 1920)));
+    game.art.square_cover.extend(image(&["BoxArt", "FeaturePromotionalSquareArt"], 600));
+    game.art.hero.extend(image(&["SuperHeroArt", "TitledHeroArt", "BrandedKeyArt"], 1920));
 
     let screenshots: Vec<String> =
-        images.iter().filter(|(p, _)| *p == "Screenshot").map(|(_, u)| format!("{u}?w=1920")).fold(Vec::new(), |mut v, u| {
+        images.iter().filter(|(p, _)| *p == "Screenshot").filter_map(|(_, u)| store_image_url(u, 1920)).fold(Vec::new(), |mut v, u| {
             // Each screenshot is listed twice.
             if !v.contains(&u) {
                 v.push(u);
@@ -526,6 +556,31 @@ mod tests {
             "Properties": {"PublisherId": publisher},
             "DisplaySkuAvailabilities": [{"Sku": {"Properties": {"Packages": packages}}}]
         })
+    }
+
+    #[test]
+    fn catalog_images_accept_absolute_relative_and_existing_query_but_not_lookalikes() {
+        let host = "store-images.s-microsoft.com";
+        assert_eq!(store_image_url(&format!("//{host}/image/poster"), 600).unwrap(), format!("https://{host}/image/poster?w=600"));
+        assert_eq!(store_image_url(&format!("https://{host}/image/poster?format=jpg&w=1200"), 600).unwrap(), format!("https://{host}/image/poster?format=jpg&w=600"));
+        for invalid in ["http://store-images.s-microsoft.com/a", "https://store-images.s-microsoft.com.invalid/a", "file:///C:/test.png", "https://person@store-images.s-microsoft.com/a"] {
+            assert!(store_image_url(invalid, 600).is_none());
+        }
+    }
+
+    #[test]
+    fn catalog_keeps_multiple_artwork_candidates_for_the_same_game() {
+        let mut p = product("10111770", json!([]));
+        p["LocalizedProperties"][0]["Images"] = json!([
+            {"ImagePurpose": "Poster", "Uri": "//store-images.s-microsoft.com/image/poster"},
+            {"ImagePurpose": "BoxArt", "Uri": "https://store-images.s-microsoft.com/image/box"},
+            {"ImagePurpose": "TitledHeroArt", "Uri": "//store-images.s-microsoft.com/image/hero"}
+        ]);
+        let (g, _) = parse(&p, "").unwrap();
+        assert_eq!(g.art.cover.len(), 2);
+        assert!(g.art.cover[0].ends_with("poster?w=600"));
+        assert!(g.art.cover[1].ends_with("box?w=600"));
+        assert!(g.art.hero[0].ends_with("hero?w=1920"));
     }
 
     #[test]

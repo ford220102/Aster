@@ -123,6 +123,9 @@ fn private_desktop_keeps_controls_reachable_behind_live_host() {
         let screen = RECT { left: 0, top: 0, right: 800, bottom: 600 };
         let host = Host::new(screen).expect("presentation host");
         let handle = host.0;
+        let mut initial = RECT::default();
+        assert_ne!(GetWindowRect(handle, &mut initial), 0);
+        assert_eq!([initial.left, initial.top, initial.right, initial.bottom], [0, 0, 800, 600]);
         let thumbnail = Thumbnail::new(handle, source.0).expect("DWM registration");
         assert!(thumbnail.show(RECT { left: 0, top: 75, right: 800, bottom: 525 }));
         assert!(host.show(255));
@@ -134,7 +137,9 @@ fn private_desktop_keeps_controls_reachable_behind_live_host() {
         assert_eq!((alpha, mask & LWA_ALPHA), (255, LWA_ALPHA));
         let mut bounds = RECT::default();
         assert_ne!(GetWindowRect(handle, &mut bounds), 0);
-        assert_eq!([bounds.left, bounds.top, bounds.right, bounds.bottom], [0, 0, 800, 600]);
+        // 450 / 180 = 2.5; DWM needs the additional 75 * 1.5 pixels.
+        // make_room deliberately enlarges the backing host, without moving it.
+        assert_eq!([bounds.left, bounds.top, bounds.right, bounds.bottom], [0, 0, 800, 638]);
         assert_ne!(IsWindowVisible(handle), 0);
         assert!(std::iter::successors(Some(source.0), |w| {
             let above = GetWindow(*w, GW_HWNDPREV);

@@ -605,13 +605,18 @@ mod tests {
         assert_eq!(find_default_xbe(&directory), Some((40, 0x1000)));
     }
 
-    /// An LZ4 block of literals only.
-    fn literal_block(data: &[u8]) -> Vec<u8> {
-        let mut block = vec![0xF0];
-        let mut rest = data.len() - 15;
+    /// A valid compressed volume sector: 29 literals, a back-reference to the zero
+    /// at byte 28, then the five final literals required by LZ4.
+    fn volume_block(data: &[u8]) -> Vec<u8> {
+        assert_eq!(data.len(), 2048);
+        assert!(data[28..].iter().all(|&b| b == 0));
+        let mut block = vec![0xFF, 14];
+        block.extend_from_slice(&data[..29]);
+        block.extend_from_slice(&[1, 0]);
+        let mut rest = (2048 - 29 - 5) - 4 - 15;
         while rest >= 255 { block.push(255); rest -= 255; }
-        block.push(rest as u8);
-        block.extend_from_slice(data);
+        block.extend_from_slice(&[rest as u8, 0x50, 0, 0, 0, 0, 0]);
+        assert_eq!(lz4_block(&block, 2048).as_deref(), Some(data));
         block
     }
 
@@ -640,7 +645,7 @@ mod tests {
         for sector in image.chunks(2048) {
             let at = file.len() as u32;
             let block = if sector.iter().all(|&byte| byte == 0) { Some(zero.clone()) }
-                else if sector.starts_with(b"MICROSOFT") { Some(literal_block(sector)) } else { None };
+                else if sector.starts_with(b"MICROSOFT") { Some(volume_block(sector)) } else { None };
             match block {
                 Some(block) => {
                     let padding = (4 - (block.len() + 1) % 4) % 4;

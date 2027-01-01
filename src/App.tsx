@@ -19,6 +19,7 @@ import { logDashboard, WindowDashboard, type AsterDashboardFrame, type Dashboard
 import { Background, preloadBackground } from "./components/Background";
 import { Boundary, ViewBoundary } from "./components/Boundary";
 import { CancelPrompt } from "./components/CancelPrompt";
+import { ClientInstallPrompt } from "./components/ClientInstallPrompt";
 import { StoreAccountPrompt } from "./components/StoreAccountPrompt";
 import { HintBar } from "./components/Hints";
 import { GameQuickMenu } from "./components/GameQuickMenu";
@@ -1704,6 +1705,7 @@ export function App() {
       <div className={`game-veil${gameVeil && !launching && !dashboard ? " is-on" : ""}${launching ? " is-cut" : ""}`} aria-hidden="true" />
       <SuspendedSurface.Provider value={pageSuspended}>
       {!setup && <CancelPrompt />}
+      {!setup && <ClientInstallPrompt />}
       {!setup && <StoreAccountPrompt />}
       <Setup paused={overlay === "menu"} />
       <UpdateOffer />

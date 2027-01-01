@@ -1,4 +1,10 @@
 {
+  "Artwork temporarily unavailable": "图片暂时不可用",
+  "Download interrupted": "下载已中断",
+  "Epic sign-in expired": "Epic 登录已过期",
+  "Invalid GOG sign-in state. Request a new code.": "GOG 登录状态无效。请请求新代码。",
+  "Allow external game installers": "允许外部游戏安装程序",
+  "External game installers are disabled. {store} is required for this game.": "外部游戏安装程序已禁用。此游戏需要 {store}。",
   "Cooling": "散热",
   "Lights": "灯光",
   "Power and keys": "电源和按键",
@@ -5907,5 +5913,11 @@
   "The voice assistant could not start.": "无法启动语音助手。",
   "Assistant language": "助手语言",
   "Download the voice model?": "要下载语音模型吗？",
-  "You don’t have the voice model for this language yet.": "你还没有这种语言的语音模型。"
+  "You don’t have the voice model for this language yet.": "你还没有这种语言的语音模型。",
+  "Steam version available": "有 Steam 版本",
+  "This Steam edition can install without EA app. An EA account is still required.": "此 Steam 版本无需 EA app 即可安装，但仍需要 EA 账号。",
+  "Add the free Steam edition to your Steam library once, then refresh Aster. An EA account is still required.": "将免费 Steam 版本添加到 Steam 库，然后刷新 Aster。仍需要 EA 账号。",
+  "View Steam edition": "查看 Steam 版本",
+  "Demo": "试玩版",
+  "Preview only: test account, no real sign-in.": "仅供预览：测试账户，不会真实登录。"
 }

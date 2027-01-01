@@ -1,4 +1,10 @@
 {
+  "Artwork temporarily unavailable": "Görseller geçici olarak kullanılamıyor",
+  "Download interrupted": "İndirme kesintiye uğradı",
+  "Epic sign-in expired": "Epic oturumunun süresi doldu",
+  "Invalid GOG sign-in state. Request a new code.": "GOG oturum açma durumu geçersiz. Yeni bir kod isteyin.",
+  "Allow external game installers": "Harici oyun yükleyicilerine izin ver",
+  "External game installers are disabled. {store} is required for this game.": "Harici oyun yükleyicileri devre dışı. Bu oyun için {store} gerekiyor.",
   "Cooling": "Soğutma",
   "Lights": "Işıklar",
   "Power and keys": "Güç ve tuşlar",
@@ -5925,5 +5931,11 @@
   "The voice assistant could not start.": "Sesli asistan başlatılamadı.",
   "Assistant language": "Asistanın dili",
   "Download the voice model?": "Ses modeli indirilsin mi?",
-  "You don’t have the voice model for this language yet.": "Bu dilin ses modeli sende henüz yok."
+  "You don’t have the voice model for this language yet.": "Bu dilin ses modeli sende henüz yok.",
+  "Steam version available": "Steam sürümü mevcut",
+  "This Steam edition can install without EA app. An EA account is still required.": "Bu Steam sürümü EA app olmadan kurulabilir. EA hesabı yine de gereklidir.",
+  "Add the free Steam edition to your Steam library once, then refresh Aster. An EA account is still required.": "Ücretsiz Steam sürümünü bir kez Steam kütüphanene ekle, ardından Aster'i yenile. EA hesabı yine de gereklidir.",
+  "View Steam edition": "Steam sürümünü görüntüle",
+  "Demo": "Demo",
+  "Preview only: test account, no real sign-in.": "Yalnızca önizleme: test hesabı, gerçek oturum açma yok."
 }

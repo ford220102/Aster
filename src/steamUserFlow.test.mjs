@@ -41,6 +41,7 @@ const source = [
   "function destinations(game, options, location, free, onInstall, onClose) {",
   "const settled = {current:false}, freeRequest = {current:0}, present = true, layer = {current:null};",
   "const xbox = false, language = null, volumes = undefined;",
+  "let directSteamOnly = true; const setDirectSteamOnly = update => { directSteamOnly = update(directSteamOnly); }; const allowClient = useStore.getState().settings?.aster?.allowExternalInstallClient === true;",
   between(dialog, "const finish = ", "const close = "),
   between(dialog, "const needed =", "const title = "),
   "return rows; }",
@@ -63,7 +64,7 @@ function fixture() {
   const calls = [], notices = [];
   const installStarts = new Map();
   const state = { detailsId: game.id, installs: {}, uninstalling: [], running: [], games: [game], catalog: [],
-    accounts: { steam: { connected: true, user: "Test" } } };
+    accounts: { steam: { connected: true, user: "Test" } }, settings: { aster: { allowExternalInstallClient: false } } };
   const observers = new Set();
   const setSteam = steam => {
     const previous = { ...state };
@@ -78,14 +79,14 @@ function fixture() {
     },
   });
   const result = script.runInNewContext({
-    React, t, api, isTauri: true, toast: message => notices.push(message), errorText: String,
+    React, t, api, isTauri: true, toast: message => notices.push(message), errorText: String, saveSettings: async patch => { Object.assign(state.settings, patch); },
     get: () => state, set: value => Object.assign(state, typeof value === "function" ? value(state) : value),
     gameById: id => state.games.find(g => g.id === id),
     useStore: { getState: () => state, subscribe: callback => {
       observers.add(callback);
       return () => observers.delete(callback);
     } },
-    installStarts, rememberInstalls: noop, trackActivityTransfer: noop,
+    installStarts, pendingInstallAccess: new Map(), rememberInstalls: noop, trackActivityTransfer: noop,
     installSnapshotReady: true, rememberNativeUpdate: noop, removeQueuedStoreUpdate: noop, finishStoreUpdate: noop, pace: noop,
     uninstalledGames: new Map(), libraryIdentity: item => item.id, gameNoticeMedia: noop, notify: noop, rescanFresh: noop,
     document: { hidden: false, addEventListener: noop, removeEventListener: noop },
@@ -130,6 +131,7 @@ test("Steam install stays on the game page, with only registered library choices
   const options = { location: paths[0], steamLibraries: paths.map(location => ({ location })) };
   const rows = ui.destinations(available, options, paths[1], null, choice => {
     assert.equal(choice.location, paths[1]);
+    assert.equal(choice.client, undefined, "direct-only must be the default");
     return ui.startInstall(available, true, undefined, choice);
   }, noop);
   assert.deepEqual(Array.from(rows, r => r.label), ["Install location", "Install"]);
@@ -138,6 +140,19 @@ test("Steam install stays on the game page, with only registered library choices
   rows[1].run();
   await settle();
   assert.deepEqual(ui.calls, [["installGame", game.id]]);
+  assert.equal(ui.state.settings.aster.steamInstallFolder, paths[1]);
+});
+
+test("Steam client requires global opt-in and turning off the direct-only switch", () => {
+  const ui = fixture();
+  ui.state.settings.aster.allowExternalInstallClient = true;
+  const options = { location: "D:\\Library", steamLibraries: [{ location: "D:\\Library" }] };
+  let choice;
+  const rows = ui.destinations(available, options, options.location, null, value => { choice = value; }, noop);
+  assert.equal(rows[1].checked, true);
+  rows[1].run();
+  rows[2].run();
+  assert.equal(choice.client, true);
 });
 
 test("network failure shows a warning, clears only pending entries and never opens a store", async () => {
@@ -510,11 +525,12 @@ test("all Steam management commands stay on the internal bridge without URI fall
   assert.match(handOver, /steam:\/\/install\/\{appid\}/);
   assert.match(handOver, /install handed to Steam's own window/);
   assert.match(handOver, /state: "client"\.into\(\)/);
-  assert.match(install, /if own_session \{ Route::Direct \} else if connection \{ Route::Wizard \} else \{ Route::Handoff \}/);
+  assert.match(install, /if own_session \{ Route::Direct \} else if !allow_client \{ Route::Blocked \} else if connection \{ Route::Wizard \} else \{ Route::Handoff \}/);
   const start = between(install, "\npub fn start(", "#[test]");
   assert.equal(install.split("hand_over(").length - 1, 2, "one definition, one call");
   assert.ok(start.indexOf("aurelia_steam::install(") < start.indexOf("ticket.submit("));
   assert.ok(start.indexOf("ticket.submit(") < start.indexOf("hand_over(&app, &id, job, appid);"));
+  assert.match(start, /if !allow_client \|\| route == Route::Blocked \{[\s\S]*?Code::SteamDirectDeclined[\s\S]*?hand_over\(&app, &id, job, appid\);/);
   assert.match(start.trimEnd(), /hand_over\(&app, &id, job, appid\);\s*\}\);\s*Ok\(\(\)\)\s*\}$/);
   assert.doesNotMatch(install + code("steam_update_client.rs"), /write\([^)]*cef-enable-remote-debugging|-cef-enable-debugging|--remote-debugging-port/);
   assert.match(read("./util.ts"), /case "client":\s*\/\/[^\n]*\n\s*if \(source === "steam"\) return t\("Confirm the installation in Steam's window"\);/);

@@ -340,6 +340,10 @@ pub struct ResolvedArt {
     pub aliases: bool,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub emulation_checked: bool,
+    /// Publisher artwork resolved from current Steam catalog URLs as well as legacy paths.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub publisher_art_checked: bool,
+    pub publisher_art_revision: u8,
     /// The official title a linked game was found under; empty when no catalog has it. None until the search
     /// has been answered: a search the network cut short is made again (lib.rs, `resolve_art`).
     #[serde(skip_serializing_if = "Option::is_none")]

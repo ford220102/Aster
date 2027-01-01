@@ -1,6 +1,7 @@
 import { convertFileSrc } from "@tauri-apps/api/core";
 import { api, isTauri } from "./api";
 import { mockGameFolders, previewAssociations } from "./mock";
+import { createMockExternalStores, shouldPreviewStoreAccounts } from "./mockExternalStores";
 import { steamLanguage } from "./i18n";
 import type { Art, ArtChoices, ArtKind, Game } from "./types";
 import { folderPreview, previewFolderRequest } from "./folderPreview";
@@ -402,7 +403,9 @@ export const cloudSavesAvailable = (id: string) => isTauri
 
 export const syncCloudSaves = (id: string) => invoke<CloudSaveOutcome>("sync_cloud_saves", { id });
 
-export const linkStoreCatalog = (provider: ExternalStore, fromPlaynite = false) => invoke<ExternalStoreStatus>("link_store_catalog", { provider, fromPlaynite });
+export const externalStorePreview = import.meta.env.DEV && shouldPreviewStoreAccounts(true, isTauri, typeof location === "undefined" ? "" : location.search);
+const mockStores = externalStorePreview ? createMockExternalStores(() => api.getLibrary(false)) : undefined;
+export const linkStoreCatalog = (provider: ExternalStore, fromPlaynite = false) => mockStores ? mockStores.link(provider) : invoke<ExternalStoreStatus>("link_store_catalog", { provider, fromPlaynite });
 export type ExternalStoreStatus = { galaxyAvailable?: boolean; galaxyLinked?: boolean; available: boolean; connected: boolean; games: number;
   /** Ubisoft only: the account signed in to Aster for its own installs. */
   installAccount?: string };
@@ -413,17 +416,17 @@ export const amazonGamesClientAvailable = () => isTauri
 
 export const openAmazonGamesClient = () => invoke<void>("open_amazon_games_client");
 
-export const linkEpicLibrary = () => invoke<ExternalStoreStatus>("link_epic_library");
+export const linkEpicLibrary = () => mockStores ? mockStores.link("epic") : invoke<ExternalStoreStatus>("link_epic_library");
 
-export const linkAmazonLibrary = () => invoke<ExternalStoreStatus>("link_amazon_library");
+export const linkAmazonLibrary = () => mockStores ? mockStores.link("amazon") : invoke<ExternalStoreStatus>("link_amazon_library");
 
 export const linkGogGalaxy = () => invoke<ExternalStoreStatus>("link_gog_galaxy");
 
-export const linkUbisoftAccount = () => invoke<ExternalStoreStatus>("link_ubisoft_account");
+export const linkUbisoftAccount = () => mockStores ? mockStores.linkUbisoft() : invoke<ExternalStoreStatus>("link_ubisoft_account");
 
-export const ubisoftSignOut = () => invoke<ExternalStoreStatus>("ubisoft_sign_out");
+export const ubisoftSignOut = () => mockStores ? mockStores.unlinkUbisoft() : invoke<ExternalStoreStatus>("ubisoft_sign_out");
 
-export const externalStoreStatus = (provider: ExternalStore): Promise<ExternalStoreStatus> => isTauri
+export const externalStoreStatus = (provider: ExternalStore): Promise<ExternalStoreStatus> => mockStores ? mockStores.status(provider) : isTauri
   ? invoke<ExternalStoreStatus>("external_store_status", { provider })
   : Promise.resolve({ available: false, connected: false, games: 0 });
 
@@ -434,10 +437,11 @@ export const finishExternalStoreLink = (provider: ExternalStore, code: string) =
   invoke<ExternalStoreStatus>("external_store_finish", { provider, code });
 
 export const syncExternalStore = (provider: ExternalStore) =>
-  invoke<ExternalStoreStatus>("external_store_sync", { provider });
+  mockStores ? mockStores.sync(provider) : invoke<ExternalStoreStatus>("external_store_sync", { provider });
 
 export const disconnectExternalStore = (provider: ExternalStore) =>
-  invoke<void>("external_store_disconnect", { provider });
+  mockStores ? mockStores.disconnect(provider) : invoke<void>("external_store_disconnect", { provider });
+export const scanInstalledEa = () => mockStores ? mockStores.installedEa() : invoke<number>("scan_installed_ea_games");
 
 export type StremioTicket = { code: string; link: string; expiresAt: number };
 export type StremioAddon = { id: string; name: string };

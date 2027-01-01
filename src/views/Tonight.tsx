@@ -4,7 +4,7 @@ import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { artEdge, preloadImages, prepareThumbnails, Priority } from "../artLoader";
 import { AsterEye } from "../components/AsterEye";
-import { Cover, coverPath, coverPreloadSrc } from "../components/Cover";
+import { Cover, coverThumbnail, coverPreloadSrc } from "../components/Cover";
 import { GameName } from "../components/GameName";
 import { useHints } from "../components/Hints";
 import { Img } from "../components/Img";
@@ -228,7 +228,7 @@ export function Tonight({ active }: { active: boolean }) {
   useEffect(() => {
     const row = picks.map((item) => item.game);
     const next = ahead.map((item) => item.game);
-    prepareThumbnails([...row, ...next].map((item) => ({ path: coverPath(item, square, true) ?? "", edge })), "tonight");
+    prepareThumbnails([...row, ...next].map((item) => coverThumbnail(item, square, edge, true)), "tonight");
     preloadImages(row.map((item) => coverPreloadSrc(item, square, edge, true)), Priority.near, "tonight");
     preloadImages(next.map((item) => coverPreloadSrc(item, square, edge, true)), Priority.preload, "tonight");
   }, [picks, ahead, square, edge]);

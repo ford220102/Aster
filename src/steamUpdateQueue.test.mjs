@@ -389,7 +389,7 @@ test("Only a Steam request's own pending row can be removed by its reply", async
     const functions = runInNewContext(stripTypeScriptTypes(source + "\ninstallSnapshotReady = true; ({ startInstall, startStoreUpdate, startSteamUpdates })"), {
       get: () => state, set: change => Object.assign(state, change(state)), gameById: () => game,
       dropInstall: id => { delete state.installs[id]; }, api, toast: text => notices.push(text),
-      installStarts: new Map(), rememberInstalls() {}, isCatalog: () => false,
+      installStarts: new Map(), pendingInstallAccess: new Map(), rememberInstalls() {}, isCatalog: () => false, externalInstall: () => false,
       checkAccess: () => deferred, launcherInstallFeedback: () => null, t: v => v, errorText: String,
     });
     return { ...functions, state, game, update, notices, api, deferred, release, reject };

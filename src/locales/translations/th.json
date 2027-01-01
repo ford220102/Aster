@@ -1,4 +1,10 @@
 {
+  "Artwork temporarily unavailable": "ภาพประกอบไม่พร้อมใช้งานชั่วคราว",
+  "Download interrupted": "การดาวน์โหลดถูกขัดจังหวะ",
+  "Epic sign-in expired": "เซสชันการเข้าสู่ระบบ Epic หมดอายุ",
+  "Invalid GOG sign-in state. Request a new code.": "สถานะการเข้าสู่ระบบ GOG ไม่ถูกต้อง โปรดขอรหัสใหม่",
+  "Allow external game installers": "อนุญาตโปรแกรมติดตั้งเกมภายนอก",
+  "External game installers are disabled. {store} is required for this game.": "ปิดใช้งานโปรแกรมติดตั้งเกมภายนอกอยู่ เกมนี้ต้องใช้ {store}",
   "Cooling": "การระบายความร้อน",
   "Lights": "ไฟ",
   "Power and keys": "พลังงานและปุ่ม",
@@ -5911,5 +5917,11 @@
   "The voice assistant could not start.": "เริ่มผู้ช่วยเสียงไม่ได้",
   "Assistant language": "ภาษาของผู้ช่วย",
   "Download the voice model?": "ดาวน์โหลดโมเดลเสียงไหม",
-  "You don’t have the voice model for this language yet.": "ยังไม่มีโมเดลเสียงสำหรับภาษานี้"
+  "You don’t have the voice model for this language yet.": "ยังไม่มีโมเดลเสียงสำหรับภาษานี้",
+  "Steam version available": "มีเวอร์ชัน Steam",
+  "This Steam edition can install without EA app. An EA account is still required.": "ติดตั้งเวอร์ชัน Steam นี้ได้โดยไม่ต้องใช้ EA app แต่ยังต้องมีบัญชี EA",
+  "Add the free Steam edition to your Steam library once, then refresh Aster. An EA account is still required.": "เพิ่มเวอร์ชัน Steam ฟรีลงในคลัง Steam หนึ่งครั้ง แล้วรีเฟรช Aster โดยยังต้องมีบัญชี EA",
+  "View Steam edition": "ดูเวอร์ชัน Steam",
+  "Demo": "เดโม",
+  "Preview only: test account, no real sign-in.": "ตัวอย่างเท่านั้น: บัญชีทดสอบ ไม่ได้เข้าสู่ระบบจริง"
 }

@@ -1,4 +1,10 @@
 {
+  "Artwork temporarily unavailable": "Графиката временно не е налична",
+  "Download interrupted": "Изтеглянето е прекъснато",
+  "Epic sign-in expired": "Входът в Epic е изтекъл",
+  "Invalid GOG sign-in state. Request a new code.": "Невалидно състояние на входа в GOG. Поискайте нов код.",
+  "Allow external game installers": "Разрешаване на външни инсталатори на игри",
+  "External game installers are disabled. {store} is required for this game.": "Външните инсталатори на игри са изключени. За тази игра е необходим {store}.",
   "Cooling": "Охлаждане",
   "Lights": "Светлини",
   "Power and keys": "Захранване и клавиши",
@@ -5925,5 +5931,11 @@
   "The voice assistant could not start.": "Гласовият асистент не можа да се стартира.",
   "Assistant language": "Език на асистента",
   "Download the voice model?": "Да се изтегли ли гласовият модел?",
-  "You don’t have the voice model for this language yet.": "Все още нямаш гласовия модел за този език."
+  "You don’t have the voice model for this language yet.": "Все още нямаш гласовия модел за този език.",
+  "Steam version available": "Налична версия в Steam",
+  "This Steam edition can install without EA app. An EA account is still required.": "Тази версия в Steam може да се инсталира без EA app. Все още е необходим акаунт в EA.",
+  "Add the free Steam edition to your Steam library once, then refresh Aster. An EA account is still required.": "Добавете безплатната версия веднъж в библиотеката си в Steam, след което обновете Aster. Все още е необходим акаунт в EA.",
+  "View Steam edition": "Вижте версията в Steam",
+  "Demo": "Демо",
+  "Preview only: test account, no real sign-in.": "Само преглед: тестов акаунт, без реално влизане."
 }

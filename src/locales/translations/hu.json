@@ -1,4 +1,10 @@
 {
+  "Artwork temporarily unavailable": "A grafika átmenetileg nem érhető el",
+  "Download interrupted": "A letöltés megszakadt",
+  "Epic sign-in expired": "Az Epic-bejelentkezés lejárt",
+  "Invalid GOG sign-in state. Request a new code.": "Érvénytelen GOG-bejelentkezési állapot. Kérj új kódot.",
+  "Allow external game installers": "Külső játéktelepítők engedélyezése",
+  "External game installers are disabled. {store} is required for this game.": "A külső játéktelepítők le vannak tiltva. Ehhez a játékhoz a(z) {store} szükséges.",
   "Cooling": "Hűtés",
   "Lights": "Fények",
   "Power and keys": "Energia és billentyűk",
@@ -5925,5 +5931,11 @@
   "The voice assistant could not start.": "A hangasszisztenst nem sikerült elindítani.",
   "Assistant language": "Az asszisztens nyelve",
   "Download the voice model?": "Letöltöd a hangmodellt?",
-  "You don’t have the voice model for this language yet.": "Ennek a nyelvnek a hangmodellje még nincs meg."
+  "You don’t have the voice model for this language yet.": "Ennek a nyelvnek a hangmodellje még nincs meg.",
+  "Steam version available": "Steam-verzió elérhető",
+  "This Steam edition can install without EA app. An EA account is still required.": "Ez a Steam-verzió EA app nélkül telepíthető. EA-fiók továbbra is szükséges.",
+  "Add the free Steam edition to your Steam library once, then refresh Aster. An EA account is still required.": "Add hozzá egyszer az ingyenes Steam-verziót a Steam-könyvtáradhoz, majd frissítsd az Astert. EA-fiók továbbra is szükséges.",
+  "View Steam edition": "Steam-verzió megtekintése",
+  "Demo": "Demó",
+  "Preview only: test account, no real sign-in.": "Csak előnézet: tesztfiók, valódi bejelentkezés nélkül."
 }

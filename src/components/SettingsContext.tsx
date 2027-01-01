@@ -25,6 +25,7 @@ const help: Record<string, readonly [string, string]> = {
   "linked-folders": ["collection", "Add or remove games automatically when files in a linked folder change."],
   "hidden-games": ["hidden", "Review hidden games and bring them back to your library."],
   "steam-hidden-games": ["hidden", "Games you hide in Steam disappear from Aster too. You can still show one again from Hidden games."],
+  "external-install-client": ["download", "This game is installed and played through another store's app"],
   "installed-games": ["collection", "See how much space your installed games take on each drive and uninstall the ones you no longer need."],
   "artwork-sources": ["photo", "Customize your games with community covers, backgrounds, logos and icons."],
   "refresh-vertical-covers": ["portraitSearch", "Find portrait artwork for games that lack a vertical cover."],

@@ -13,6 +13,7 @@ import { AsterIcon } from "./AsterIcon";
 import { useGameUpdate } from "../storeUpdates";
 import { artEdge, isScalableArt, thumbSrc } from "../artLoader";
 import { gogPortraitSources, isUninstalledGog, knownGogPortrait, useGogCover } from "../gogCover";
+import { shouldCropPortrait } from "../coverFit";
 
 // A legacy 2:3 crop isn't an original console box. The separate square slot
 // is a display image, however, and includes manually chosen review PNGs.
@@ -31,7 +32,8 @@ export function pcCoverSources(game: Game, square: boolean, portrait?: string) {
   if (portrait || (isUninstalledGog(game) && squareArt.length)) {
     return [...new Set([...(portrait ? gogPortraitSources(portrait) : []), ...game.art.cover, ...squareArt])];
   }
-  return game.art.cover;
+  // A poster can fail even while the same game's other artwork is available.
+  return [...new Set([...game.art.cover, ...squareArt, ...(game.art.hero ?? [])])];
 }
 
 /** The first picture of a game's tile: a file on this PC, or a web address. */
@@ -46,9 +48,14 @@ export function coverPath(game: Game, square: boolean, allowOriginal = false): s
  * The picture a game's tile asks for first, for grids that decode the rows ahead of time. `edge`:
  * the size the grid asks its tiles for (Cover's `artEdge`), when it isn't the usual one.
  */
+export function coverThumbnail(game: Game, square: boolean, edge: number, allowOriginal = false) {
+  return { path: coverPath(game, square, allowOriginal) ?? "", edge,
+    portrait: !square && !game.emulationPlatform && game.source !== "custom" };
+}
+
 export function coverPreloadSrc(game: Game, square: boolean, edge = 0, allowOriginal = false) {
-  const first = coverPath(game, square, allowOriginal);
-  return first && isScalableArt(first) ? thumbSrc(first, edge || artEdge.cover(), !square && !game.emulationPlatform && game.source !== "custom") : first ?? "";
+  const { path, portrait } = coverThumbnail(game, square, edge, allowOriginal);
+  return path && isScalableArt(path) ? thumbSrc(path, edge || artEdge.cover(), portrait) : path;
 }
 
 export function CoverPlaceholder({ game }: { game: Pick<Game, "name"> }) {
@@ -73,14 +80,15 @@ function FittedCoverArt({ sources, game, lazy, edge, aspect, emulation }: {
   const flush = emulation && !!dimensions && difference <= EMULATION_FILL_RATIO;
   // Andrea, 14 Dec: a vertical cover in a vertical tile fills it, as every other PC cover does: no blurred
   // strips above and below. Only a horizontal picture is shown whole over its own blur.
-  const cropped = !emulation && aspect < 1 && !(dimensions && dimensions.ratio >= 1);
+  const cropped = shouldCropPortrait(emulation, aspect, dimensions?.ratio);
   const fill = dimensions && !cropped && (emulation ? !flush : difference > 1 / (1 - SQUARE_FILL_TOLERANCE))
     ? dimensions.src : undefined;
   return <>
     {fill && <img className="cover-image-fill" src={fill} decoding="async" alt="" draggable={false} aria-hidden="true" />}
-    <Img srcs={sources} className={"cover-img cover-img-fitted" + (flush ? " is-flush" : "") + (cropped ? " is-cropped" : "")} lazy={lazy} cacheLocalCover tilePreview storePortrait={!emulation && aspect < 1} edge={edge}
+    <Img srcs={sources} className={"cover-img cover-img-fitted" + (flush ? " is-flush" : "") + (cropped ? " is-cropped" : "")} lazy={lazy} cacheLocalCover tilePreview storePortrait={!emulation && aspect < 1 && game.source !== "custom"} edge={edge}
       showLoading fallback={<CoverPlaceholder game={game} />}
       onLoad={(src, { width, height }) => { if (height) setDimensions({ src, ratio: width / height }); }} />
+    {!emulation && aspect < 1 && dimensions && dimensions.ratio >= 1 && <span className="cover-fallback-name">{game.name}</span>}
   </>;
 }
 
@@ -188,12 +196,13 @@ export const Cover = memo(function Cover({
       })}>
       <div className="cover-frame" ref={coverFrame}>
         {/* Point 199: in search too an emulated game's box is fitted, never cut to fill the square. */}
-        {(emulation || !search) && (square || emulation || isUninstalledGog(game))
+        {(emulation || !search)
           ? <FittedCoverArt key={art.join("|")} game={game} sources={art} lazy={lazy} edge={edge}
               aspect={square ? 1 : aspect ?? 2 / 3} emulation={emulation} />
           : <Img srcs={art} className="cover-img" lazy={lazy} cacheLocalCover tilePreview storePortrait={!square && !emulation && game.source !== "custom"} edge={edge} showLoading
               fallback={<CoverPlaceholder game={game} />} />}
         <div className="cover-gloss" />
+        {!emulation && !install && !playing && !status && /\bdemo\b/i.test(game.name) && <span className="cover-badge">{t("Demo")}</span>}
         <div className="cover-shine" />
         {install ? progress !== undefined && (
           <span className="cover-progress">

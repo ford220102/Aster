@@ -859,20 +859,20 @@ async fn get_library(app: AppHandle, rescan: bool, local_only: Option<bool>) -> 
 /// Scales the given local pictures ahead of time for the `aster-thumb` protocol (see art_thumbs.rs),
 /// one at a time in the background. Only files the asset scope allows. Returns how many are ready.
 #[tauri::command]
-async fn prepare_art_thumbs(app: AppHandle, items: Vec<(String, u32)>) -> Result<usize, String> {
+async fn prepare_art_thumbs(app: AppHandle, items: Vec<(String, u32, bool)>) -> Result<usize, String> {
     drop(STORE_PICTURES.lock().await);
     // An empty list only waits for the folders (artLoader.ts, storePicturesOpen).
     if items.is_empty() { return Ok(0); }
     let scope = app.asset_protocol_scope();
     // A picture chosen from a catalog is fetched here too, so the row it belongs to does not wait for it.
-    let (web, files): (Vec<_>, Vec<_>) = items.into_iter().partition(|(path, _)| path.starts_with("https://"));
-    let mut items: Vec<(std::path::PathBuf, u32)> = tauri::async_runtime::spawn_blocking(move || files
+    let (web, files): (Vec<_>, Vec<_>) = items.into_iter().partition(|(path, _, _)| path.starts_with("https://"));
+    let mut items: Vec<(std::path::PathBuf, u32, bool)> = tauri::async_runtime::spawn_blocking(move || files
         .into_iter()
-        .map(|(path, max)| (std::path::PathBuf::from(path), max))
-        .filter(|(path, _)| path.is_absolute() && art_thumbs::mime_for(path).is_some() && scope.is_allowed(path))
+        .map(|(path, max, portrait)| (std::path::PathBuf::from(path), max, portrait))
+        .filter(|(path, _, _)| path.is_absolute() && art_thumbs::mime_for(path).is_some() && scope.is_allowed(path))
         .collect()).await.map_err(|e| e.to_string())?;
-    for (address, max) in web {
-        if let Ok(path) = art_thumbs::remote_file(&address).await { items.push((path, max)); }
+    for (address, max, portrait) in web {
+        if let Ok(path) = art_thumbs::remote_file(&address).await { items.push((path, max, portrait)); }
     }
     let dir = paths::get().cache().join("art-thumbs");
     Ok(art_thumbs::prepare(items, dir).await)
@@ -885,20 +885,27 @@ async fn resolve_art(app: AppHandle, state: State<'_, AppState>) -> Result<bool,
         let cache = state.cache.lock().unwrap();
         let user = state.user.lock().unwrap();
         let t = now();
-        let todo: Vec<(art::Lookup, Option<local_metadata::Identity>, Option<String>)> = cache
-            .library
+        let mut games = cache.library.clone();
+        // Account-only games are visible in the library too. Use the same merge as snapshot_inner.
+        external_stores::merge(&mut games, &cache.owned_external, &user.accounts, &user.settings.sources);
+        // Missing covers first: a long online catalog must not delay the empty tiles behind it.
+        games.sort_by_key(|game| !game.art.cover.is_empty());
+        let todo: Vec<(art::Lookup, Option<local_metadata::Identity>, Option<String>)> = games
             .iter()
             .filter(|g| g.source != "steam" && !g.is_app())
             .filter(|g| !local_metadata::is_local(&g.id) || user.meta.get(&g.id).and_then(|meta| meta.association.as_ref()).is_none())
             .filter(|g| match cache.art.get(&g.id) {
                 // A game added from the PC is looked up once more by its other names (local_metadata.rs).
                 Some(r) => (r.art.is_empty() && t - r.at > ART_RETRY_SECS)
+                    || (matches!(g.source.as_str(), "ea" | "ubisoft" | "battlenet")
+                        && (!r.publisher_art_checked || r.publisher_art_revision < art::PUBLISHER_ART_REVISION))
                     // Not an emulated game whose art came with its import: all 614 of Andrea's were looked up again
                     // at every start (205 s), and their pages stayed empty meanwhile.
                     || (local_metadata::is_local(&g.id) && !r.aliases && r.steam_app_id.is_none() && !(r.emulation_checked && !r.art.is_empty()))
                     // Andrea, 30 Dec: «il nome che deve dare Aster al gioco è quello ufficiale del gioco». Each linked
                     // game is asked about once; again, an hour later at the earliest, only when nobody answered.
-                    || (linked_folders::managed_game(&g.source_id) && r.official_title.is_none() && t - r.at > 3600),
+                    || (linked_folders::managed_game(&g.source_id) && r.official_title.is_none() && t - r.at > 3600)
+                    || (linked_folders::managed_game(&g.source_id) && pick::generic_product(&g.name) && t - r.at > 3600),
                 None => true,
             })
             .map(|g| {
@@ -924,7 +931,8 @@ async fn resolve_art(app: AppHandle, state: State<'_, AppState>) -> Result<bool,
                     let product = std::mem::replace(&mut identity.product_name, pick::game_name(&exe));
                     identity.folder = folder_import::game_folder(std::path::Path::new(&root), std::path::Path::new(&exe));
                     if local_metadata::automatic_name(&lookup.name, &identity, product.as_deref()) {
-                        given.insert(lookup.id.clone(), (lookup.name.clone(), identity.folder.as_deref().and_then(local_metadata::folder_title)));
+                        given.insert(lookup.id.clone(), (lookup.name.clone(), identity.folder.as_deref().and_then(local_metadata::folder_title)
+                            .or_else(|| identity.exe.as_deref().and_then(local_metadata::clean_title))));
                         let mut names = local_metadata::official_names(&identity).into_iter();
                         if let Some(first) = names.next() { lookup.name = first; }
                         lookup.aliases = names.collect();
@@ -990,6 +998,17 @@ async fn resolve_art(app: AppHandle, state: State<'_, AppState>) -> Result<bool,
                 && !previous.art.is_empty() && (resolved.art.is_empty() || !renamed.iter().any(|(other, ..)| *other == id))) {
                 resolved.art = previous.art.clone();
                 resolved.steam_app_id = previous.steam_app_id.or(resolved.steam_app_id);
+            }
+            if resolved.publisher_art_checked {
+                if let Some(previous) = cache.art.get(&id) {
+                    if resolved.steam_app_id.is_none() || resolved.steam_app_id == previous.steam_app_id {
+                        resolved.steam_app_id = resolved.steam_app_id.or(previous.steam_app_id);
+                        resolved.art.extend(&previous.art);
+                    }
+                    if !previous.publisher_art_checked || previous.publisher_art_revision < resolved.publisher_art_revision {
+                        if let Some(covers) = cache.covers.get_mut(&id) { covers.retry_failed_portrait(); }
+                    }
+                }
             }
             cache.art.insert(id, resolved);
         }
@@ -1147,12 +1166,16 @@ async fn gamepass_catalog(state: State<'_, AppState>, language: String) -> Resul
 /// "install-progress" events.
 #[tauri::command]
 fn install_game(app: AppHandle, state: State<'_, AppState>, id: String, chosen: Option<Vec<String>>, options: Option<store_game_operations::InstallChoice>) -> Result<(), String> {
+    if options.as_ref().is_some_and(|choice| choice.client) && !external_installs::publisher_installer_allowed(&state) {
+        return Err("This game is installed and played through another store's app".into());
+    }
     if id.starts_with(steam_install::ID_PREFIX) {
         let player = steam_access::verified_player(&state)?;
         let game = find_game(&state, &id).filter(|game| game.source == "steam").ok_or("Steam game unavailable")?;
         if game.steam_license_revoked { return Err(steam_access::REVOKED.into()); }
         let already_installed = game.installed;
-        return steam_install::start(&app, &id, already_installed, options.and_then(|o| o.location), player);
+        let allow_client = options.as_ref().is_some_and(|choice| choice.client);
+        return steam_install::start(&app, &id, already_installed, options.and_then(|o| o.location), player, allow_client);
     }
     if let Some(game) = find_game(&state, &id) {
         let way_out = external_installs::client_fallback(&game.source);
@@ -1163,6 +1186,9 @@ fn install_game(app: AppHandle, state: State<'_, AppState>, id: String, chosen: 
         // player picks it; never silently in place of a sign-in.
         if game.source == "ubisoft" && !game.installed && !through_client && !ubisoft_direct::signed_in(&state) {
             return Err(store_game_operations::sign_in_needed(&game).into());
+        }
+        if !game.installed && external_installs::supports(&game.source) && !through_client {
+            return Err("This game is installed and played through another store's app".into());
         }
         if external_installs::supports(&game.source) || (through_client && way_out && !game.installed) {
             if game.source == "ubisoft" {
@@ -3565,8 +3591,8 @@ async fn steam_qr_sign_in(app: AppHandle, state: State<'_, AppState>) -> Result<
 
 /// Microsoft's sign-in page in a Aster window; resolves once signed in to Xbox Live.
 #[tauri::command]
-async fn xbox_sign_in(app: AppHandle, state: State<'_, AppState>) -> Result<AccountsStatus, String> {
-    accounts::xbox_sign_in(&app).await?;
+async fn xbox_sign_in(app: AppHandle, state: State<'_, AppState>, phone_request: Option<String>) -> Result<AccountsStatus, String> {
+    accounts::xbox_sign_in(&app, phone_request.as_deref()).await?;
     Ok(accounts_snapshot(&state))
 }
 
@@ -3617,6 +3643,9 @@ async fn launch_game(app: AppHandle, id: String, curtain_hold_ms: Option<u64>, c
     let partner = partner_listing(&app.state::<AppState>(), &id);
     if let Some(listing) = partner {
         if let Some(target) = external_installs::game_pass_target(&listing) {
+            if !external_installs::publisher_installer_allowed(&app.state::<AppState>()) {
+                return Err("This game is installed and played through another store's app".into());
+            }
             log::info(&format!("game pass: publisher handoff for {} ({:?})", listing.id, listing.tags));
             launcher::open_external_window(app, target).await?;
             return Ok(None);
@@ -4757,6 +4786,7 @@ pub fn run() {
             aurelia_steam::steam_downloads_sign_out,
             aurelia_library::steam_verify_game,
             xbox_sign_in,
+            accounts::xbox_cancel_phone_sign_in,
             disconnect_account,
             open_url,
             library::steam::steam_available_updates,

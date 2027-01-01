@@ -64,18 +64,26 @@ fn game_of(item: &Value) -> Option<Game> {
     let id = item.get("productId")?.as_str()?.to_uppercase();
     let name = item.get("title")?.as_str()?.trim();
     let family = item.pointer("/packageFamilyNames/0").and_then(Value::as_str).unwrap_or_default();
-    let image = |kind: &str, width: u32| {
-        let list = item.get("images")?.as_array()?;
-        let url = list.iter().find(|i| i.get("imageType").and_then(Value::as_str) == Some(kind))?.get("url")?.as_str()?;
-        Some(format!("{url}?w={width}"))
+    let image = |kinds: &[&str], width: u32| {
+        let mut urls = Vec::new();
+        if let Some(list) = item.get("images").and_then(Value::as_array) {
+            for kind in kinds {
+                for image in list.iter().filter(|i| i.get("imageType").and_then(Value::as_str) == Some(*kind)) {
+                    if let Some(url) = image.get("url").and_then(Value::as_str).and_then(|u| gamepass::store_image_url(u, width)) {
+                        if !urls.contains(&url) { urls.push(url); }
+                    }
+                }
+            }
+        }
+        urls
     };
     let mut game = Game::new("xbox", family, name, Launch::Uri { uri: format!("{}{id}", gamepass::install_uri()) });
     game.id = format!("{ID_PREFIX}{id}");
     game.installed = false;
-    game.art.cover.extend(image("Poster", 600).or_else(|| image("BoxArt", 600)));
+    game.art.cover.extend(image(&["Poster", "BoxArt", "FeaturePromotionalSquareArt"], 600));
     // The store's own square picture, for players who chose square covers.
-    game.art.square_cover.extend(image("BoxArt", 600));
-    game.art.hero.extend(image("BoxArt", 1280).or_else(|| image("Poster", 1280)));
+    game.art.square_cover.extend(image(&["BoxArt", "FeaturePromotionalSquareArt"], 600));
+    game.art.hero.extend(image(&["SuperHeroArt", "TitledHeroArt", "BoxArt", "Poster"], 1280));
     game.tags = vec!["store".to_string()];
     game.genres = item.get("categories").and_then(Value::as_array).map(|a| a.iter().filter_map(|c| c.as_str().map(String::from)).collect()).unwrap_or_default();
     game.price = price_of(item);
@@ -292,11 +300,11 @@ mod tests {
     #[test]
     fn reads_a_priced_game() {
         let item = json!({ "productId": "9p6zxp2zrqcv", "title": "GTA V", "price": 20.68, "displayPrice": "20,68 €", "strikethroughPrice": "45,96 €", "categories": ["Action & adventure"],
-            "images": [{ "imageType": "Poster", "url": "https://img/p" }, { "imageType": "BoxArt", "url": "https://img/b" }] });
+            "images": [{ "imageType": "Poster", "url": "https://store-images.s-microsoft.com/p" }, { "imageType": "BoxArt", "url": "//store-images.s-microsoft.com/b" }] });
         let g = game_of(&item).unwrap();
         assert_eq!((g.id.as_str(), g.installed, g.price.as_deref(), g.discount), ("msstore:9P6ZXP2ZRQCV", false, Some("20,68 €"), Some(55)));
-        assert_eq!(g.art.cover, ["https://img/p?w=600"]);
-        assert_eq!(g.art.square_cover, ["https://img/b?w=600"]);
+        assert_eq!(g.art.cover, ["https://store-images.s-microsoft.com/p?w=600", "https://store-images.s-microsoft.com/b?w=600"]);
+        assert_eq!(g.art.square_cover, ["https://store-images.s-microsoft.com/b?w=600"]);
         assert_eq!(g.tags, ["store"]);
     }
 

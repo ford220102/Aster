@@ -92,7 +92,16 @@ export const artEdge = {
 const SIZED_HOSTS = /(?:^|\.)(?:steamstatic\.com|steampowered\.com|steamusercontent\.com|s-microsoft\.com|xboxlive\.com|microsoft\.com)$/i;
 export function isRemoteArt(path: string) {
   if (!/^https?:\/\//i.test(path) || !URL.canParse(path)) return false;
-  return !SIZED_HOSTS.test(new URL(path).hostname);
+  const url = new URL(path);
+  // Public Microsoft Store images can succeed from Rust while WebView2 stalls.
+  // Cache this exact CDN through the existing thumbnail route, with original fallback.
+  if (url.protocol === "https:" && !url.port && !url.username && !url.password) {
+    if (url.hostname === "store-images.s-microsoft.com") return true;
+    // Large library posters are not tile-sized; keep small Steam capsules direct.
+    if ((url.hostname === "steamstatic.com" || url.hostname.endsWith(".steamstatic.com"))
+      && /\/steam\/apps\/\d+\/(?:[a-f0-9]+\/)?library_600x900_2x\.(?:jpg|png|webp)$/i.test(url.pathname)) return true;
+  }
+  return !SIZED_HOSTS.test(url.hostname);
 }
 
 /** A picture `thumbSrc` can scale: a local file, or a web picture from a catalog. */
@@ -102,7 +111,7 @@ export const isScalableArt = (path: string) => isLocalArt(path) || isRemoteArt(p
 export function thumbSrc(path: string, edge: number, storePortrait = false) {
   const convert = internals()?.convertFileSrc;
   if (!convert || !edge) return toSrc(path);
-  const size = storePortrait ? "900&portrait=1" : roundUp(edge);
+  const size = roundUp(edge) + (storePortrait ? "&portrait=1" : "");
   if (isRemoteArt(path)) return `${convert("", "aster-thumb").replace(/\/?$/, "/")}remote?url=${encodeURIComponent(path)}&max=${size}`;
   if (!isLocalArt(path)) return toSrc(path);
   return `${convert(path, "aster-thumb")}?max=${size}`;
@@ -145,11 +154,15 @@ interface Entry {
   image?: HTMLImageElement;
   bytes: number;
   wanted: number;
+  failedAt?: number;
   /** Who asked for it ahead of time (see cancelPreloads): the Library's rows, or nothing for the Home's backgrounds. */
   group?: string;
 }
 
 const PARALLEL = 6;
+const IMAGE_TIMEOUT = 15_000;
+const FAILED_RETRY_MS = 60_000;
+const MAX_FAILED_ENTRIES = 256;
 /**
  * Pictures being made by art_thumbs.rs at once (its PARALLEL_DECODES). Preloads only start while
  * fewer than this are on their way, the tiles on screen included: what is visible is never queued
@@ -182,6 +195,12 @@ function touch(entry: Entry) {
   entries.set(entry.url, entry);
 }
 
+function trimFailed() {
+  // Failed URLs cost no pixel bytes; bound them in large catalogs.
+  const failed = [...entries.values()].filter(entry => entry.state === "failed");
+  for (const entry of failed.slice(0, Math.max(0, failed.length - MAX_FAILED_ENTRIES))) entries.delete(entry.url);
+}
+
 function evict() {
   for (const entry of entries.values()) {
     if (held <= BUDGET) break;
@@ -211,7 +230,11 @@ function start(entry: Entry) {
   loading++;
   const image = new Image();
   image.decoding = "async";
+  let settled = false;
   const finish = (ok: boolean) => {
+    if (settled) return;
+    settled = true;
+    clearTimeout(timeout);
     loading--;
     // Steam answers some missing art with a 1×1 placeholder.
     if (ok && image.naturalWidth >= 8) {
@@ -223,17 +246,29 @@ function start(entry: Entry) {
       evict();
     } else {
       entry.state = "failed";
+      entry.failedAt = Date.now();
       entry.resolve(null);
+      trimFailed();
     }
     pump();
   };
+  // A hung WebView image must not permanently occupy a queue slot.
+  const timeout = setTimeout(() => {
+    const complete = image.complete && image.naturalWidth >= 8;
+    if (!complete) image.removeAttribute("src");
+    finish(complete);
+  }, IMAGE_TIMEOUT);
   image.src = entry.url;
   image.decode().then(() => finish(true), () => finish(image.complete && image.naturalWidth > 0));
 }
 
 /** Decodes `url` (once; later calls share the result). Resolves null when it fails. */
 export function loadImage(url: string, priority = Priority.now, group?: string): Promise<HTMLImageElement | null> {
-  const known = entries.get(url);
+  let known = entries.get(url);
+  if (known?.state === "failed" && Date.now() - (known.failedAt ?? 0) >= FAILED_RETRY_MS) {
+    entries.delete(url);
+    known = undefined;
+  }
   if (known) {
     known.wanted = ++stamp;
     if (group) known.group = group;
@@ -260,7 +295,8 @@ export function decodedImageWidth(url: string) {
 }
 
 export function hasFailed(url: string) {
-  return entries.get(url)?.state === "failed";
+  const entry = entries.get(url);
+  return entry?.state === "failed" && Date.now() - (entry.failedAt ?? 0) < FAILED_RETRY_MS;
 }
 
 /** Marks an address an <img> just finished loading, so its next mount needs no fade-in wait. */
@@ -323,7 +359,7 @@ export function cancelPreloads(keep: Set<string>, below = Priority.now, group?: 
 // Previews from before the thumbnails were made in Rust: a WebP copy of every cover in Cache Storage.
 setTimeout(() => { void window.caches?.delete("aster.game-cover-previews.v1").catch(() => {}); }, 15_000);
 
-type Thumbnail = { path: string; edge: number };
+type Thumbnail = { path: string; edge: number; portrait?: boolean };
 const THUMBNAIL_BATCH = 4;
 const pendingThumbnails = new Map<string, Thumbnail[]>();
 const lastPrepared = new Map<string, string>();
@@ -346,11 +382,11 @@ async function drainThumbnails() {
     while (pendingThumbnails.size) {
       while (gameBusy()) await waitForGameIdle();
       const [name, items] = pendingThumbnails.entries().next().value!;
-      const unique = new Map<string, [string, number]>();
-      for (const { path, edge } of items) {
+      const unique = new Map<string, [string, number, boolean]>();
+      for (const { path, edge, portrait = false } of items) {
         if (!path || !isScalableArt(path)) continue;
         const pixels = roundUp(edge);
-        unique.set(`${pixels}|${path}`, [path, pixels]);
+        unique.set(pixels + "|" + portrait + "|" + path, [path, pixels, portrait]);
       }
       const signature = [...unique.keys()].join("\n");
       if (lastPrepared.get(name) === signature) {
@@ -364,8 +400,9 @@ async function drainThumbnails() {
         if (pendingThumbnails.get(name) !== items) break;
         const batch = todo.slice(i, i + THUMBNAIL_BATCH);
         try {
-          await invoke<number>("prepare_art_thumbs", { items: batch.map(([, item]) => item) });
-          for (const [key] of batch) sent.add(key);
+          const ready = await invoke<number>("prepare_art_thumbs", { items: batch.map(([, item]) => item) });
+          if (ready === batch.length) for (const [key] of batch) sent.add(key);
+          else failed = true;
         } catch {
           // Allow a later request to retry this list. Other batches and views can still run.
           failed = true;

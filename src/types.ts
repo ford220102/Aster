@@ -318,6 +318,8 @@ export interface EmulationPreferences extends EmulationGraphicsPreferences {
 }
 
 export interface AsterSettings {
+  /** Console-first: a publisher installer may open only when explicitly enabled. */
+  allowExternalInstallClient?: boolean;
   emulation?: EmulationPreferences;
   completedGuides?: GuideId[];
   showCoverStore?: boolean;
@@ -407,6 +409,8 @@ export interface AsterSettings {
   musicFolders?: MusicFolder[];
   /** The folder of the last Epic, GOG or Amazon install: the install dialog suggests it again. */
   installFolder?: string;
+  /** Last selected registered Steam library on this PC. */
+  steamInstallFolder?: string;
   artistImageSearch?: boolean;
   musicAppMix?: boolean;
   musicMixChannels?: 6 | 8;

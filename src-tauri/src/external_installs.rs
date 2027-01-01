@@ -118,10 +118,13 @@ fn open(app: &AppHandle, game: &Game, require_client: bool) -> Result<(), String
                             std::process::Command::new(&client).arg(format!("--game={id}")).spawn().map(|_|()).map_err(|e|e.to_string())
                         });
                     }
+                    if require_client { return Err(CLIENT_MISSING.into()); }
                     "https://download.battle.net/"
                 }
                 _ => return Err("Unknown store game".into()),
             };
+            // A support page is not an installation. Only an explicit Open Store action may open it.
+            if require_client { return Err("This game is installed and played through another store's app".into()); }
             return launcher::open_store_target(app,url);
         }
         _ => {}
@@ -185,7 +188,7 @@ pub fn start(app: &AppHandle, game: Game, ask_client: bool) -> Result<(), String
         watching.insert(game.id.clone(), ticket);
     }
     let bounded_wait = tracks_client_wait(&game.source);
-    let opened = if ask_client { open(app, &game, bounded_wait) } else { Ok(()) };
+    let opened = if ask_client { open(app, &game, bounded_wait || game.source == "battlenet") } else { Ok(()) };
     {
         let mut watching = WATCHING.lock().unwrap();
         if watching.get(&game.id) != Some(&ticket) { return Ok(()); }
@@ -521,8 +524,17 @@ pub fn stop(app: &AppHandle, id: &str) {
     if removed || !bounded_wait { progress(app, id, "untracked", None); }
 }
 
+pub(crate) fn publisher_installer_allowed(state: &AppState) -> bool {
+    state.user.lock().unwrap().settings.aster.as_ref()
+        .and_then(|prefs| prefs.get("allowExternalInstallClient"))
+        .and_then(serde_json::Value::as_bool) == Some(true)
+}
+
 #[tauri::command]
 pub async fn open_install_client(app: AppHandle, state: State<'_, AppState>, id: String) -> Result<(), String> {
+    if !publisher_installer_allowed(&state) {
+        return Err("This game is installed and played through another store's app".into());
+    }
     let game = crate::find_game(&state, &id).ok_or("Game not found")?;
     if game.source == "steam" {
         return crate::steam_install::continue_transfer(&id).await;

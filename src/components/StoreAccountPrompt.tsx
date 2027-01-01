@@ -27,6 +27,7 @@ function Card({ id, name }: { id: string; name: string }) {
   const present = useIsPresent();
   const running = useRef(false);
   const [busy, setBusy] = useState(false);
+  const allowed = useStore(s => s.settings?.aster?.allowExternalInstallClient === true);
   const [error, setError] = useState("");
   const close = () => { if (!running.current) useStore.setState({ accountAsk: null }); };
   const signIn = async () => {
@@ -42,6 +43,6 @@ function Card({ id, name }: { id: string; name: string }) {
     intro={t("Sign in with your Ubisoft account to let Aster install, update and repair games itself, without the Ubisoft Connect window.")}
     busy={busy} feedback={error} initialAction="signin" onClose={close} actions={[
       { id: "signin", icon: "signin", label: t("Sign in to install with Aster"), pending: busy, run: () => void signIn() },
-      { id: "client", icon: "library", label: t("Open {store}", { store: "Ubisoft Connect" }), run: () => { if (!running.current) installThroughClient(id); } },
+      ...(allowed ? [{ id: "client", icon: "library" as const, label: t("Open {store}", { store: "Ubisoft Connect" }), run: () => { if (!running.current) installThroughClient(id); } }] : []),
     ]} />;
 }

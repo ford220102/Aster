@@ -1,4 +1,10 @@
 {
+  "Artwork temporarily unavailable": "Grafika je dočasně nedostupná",
+  "Download interrupted": "Stahování bylo přerušeno",
+  "Epic sign-in expired": "Platnost přihlášení k Epic vypršela",
+  "Invalid GOG sign-in state. Request a new code.": "Neplatný stav přihlášení ke GOG. Vyžádejte si nový kód.",
+  "Allow external game installers": "Povolit externí instalátory her",
+  "External game installers are disabled. {store} is required for this game.": "Externí instalátory her jsou vypnuté. Tato hra vyžaduje {store}.",
   "Cooling": "Chlazení",
   "Lights": "Světla",
   "Power and keys": "Napájení a klávesy",
@@ -5953,5 +5959,11 @@
   "The voice assistant could not start.": "Hlasového asistenta se nepodařilo spustit.",
   "Assistant language": "Jazyk asistenta",
   "Download the voice model?": "Stáhnout hlasový model?",
-  "You don’t have the voice model for this language yet.": "Hlasový model pro tento jazyk ještě nemáš."
+  "You don’t have the voice model for this language yet.": "Hlasový model pro tento jazyk ještě nemáš.",
+  "Steam version available": "Dostupná verze pro Steam",
+  "This Steam edition can install without EA app. An EA account is still required.": "Tuto verzi pro Steam lze nainstalovat bez EA app. Účet EA je stále nutný.",
+  "Add the free Steam edition to your Steam library once, then refresh Aster. An EA account is still required.": "Přidejte bezplatnou verzi jednou do knihovny Steam a poté obnovte Aster. Účet EA je stále nutný.",
+  "View Steam edition": "Zobrazit verzi pro Steam",
+  "Demo": "Demo",
+  "Preview only: test account, no real sign-in.": "Pouze náhled: testovací účet, bez skutečného přihlášení."
 }

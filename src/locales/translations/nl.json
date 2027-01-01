@@ -1,4 +1,10 @@
 {
+  "Artwork temporarily unavailable": "Afbeeldingen tijdelijk niet beschikbaar",
+  "Download interrupted": "Download onderbroken",
+  "Epic sign-in expired": "Epic-aanmelding is verlopen",
+  "Invalid GOG sign-in state. Request a new code.": "Ongeldige GOG-aanmeldstatus. Vraag een nieuwe code aan.",
+  "Allow external game installers": "Externe game-installatieprogramma's toestaan",
+  "External game installers are disabled. {store} is required for this game.": "Externe game-installatieprogramma's zijn uitgeschakeld. Deze game vereist {store}.",
   "Cooling": "Koeling",
   "Lights": "Verlichting",
   "Power and keys": "Voeding en toetsen",
@@ -5925,5 +5931,11 @@
   "The voice assistant could not start.": "De spraakassistent kon niet worden gestart.",
   "Assistant language": "Taal van de assistent",
   "Download the voice model?": "Spraakmodel downloaden?",
-  "You don’t have the voice model for this language yet.": "Je hebt het spraakmodel voor deze taal nog niet."
+  "You don’t have the voice model for this language yet.": "Je hebt het spraakmodel voor deze taal nog niet.",
+  "Steam version available": "Steam-versie beschikbaar",
+  "This Steam edition can install without EA app. An EA account is still required.": "Deze Steam-versie kan zonder EA app worden geïnstalleerd. Een EA-account blijft vereist.",
+  "Add the free Steam edition to your Steam library once, then refresh Aster. An EA account is still required.": "Voeg de gratis Steam-versie eenmalig toe aan je Steam-bibliotheek en vernieuw daarna Aster. Een EA-account blijft vereist.",
+  "View Steam edition": "Bekijk Steam-versie",
+  "Demo": "Demo",
+  "Preview only: test account, no real sign-in.": "Alleen voorbeeld: testaccount, geen echte aanmelding."
 }

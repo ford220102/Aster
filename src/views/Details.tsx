@@ -26,7 +26,7 @@ import { pcCoverSources } from "../components/Cover";
 import { isUninstalledGog, useGogCover } from "../gogCover";
 import { Img } from "../components/Img";
 import { achievementSource } from "../achievementLinks";
-import { canStopLauncherWait, externalInstall, openInstallClient, throughLauncher } from "../storeInstall";
+import { canStopLauncherWait, externalInstall, openInstallClient, publisherInstallNotice, throughLauncher } from "../storeInstall";
 import { AchievementsStat, InstallStat, Stat } from "../components/Stat";
 import { AchievementList, TROPHY } from "../components/AchievementList";
 import { mergeGameMetadata } from "../components/GameMetadataEditor";
@@ -327,8 +327,11 @@ function actionsFor(game: Game, running: boolean, install: InstallProgress | und
       return [bar, { id: "steam", label: t(paused ? "Resume" : "Pause"), icon: paused ? PLAY_ICON : PAUSE_ICON,
         run: () => paused ? resumeSteamTransfer(game.id) : pauseSteamTransfer(game.id) }];
     }
-    if (!game.managedInstall && externalInstall(game.source)) return [bar, { id: "client", label: t("Open {store}", { store: sourceLabel(game) }),
-      icon: OPEN_ICON, run: () => void openInstallClient(game.id).catch((error) => toast(errorText(error), "warn")) }];
+    if (!game.managedInstall && externalInstall(game.source)) {
+      if (useStore.getState().settings?.aster?.allowExternalInstallClient !== true) return [bar, cancel];
+      return [bar, { id: "client", label: t("Open {store}", { store: sourceLabel(game) }),
+        icon: OPEN_ICON, run: () => void openInstallClient(game.id).catch((error) => toast(errorText(error), "warn")) }, cancel];
+    }
     // Everything is downloaded but the store's program isn't in it: the player points at the right one.
     if (pickProgram && game.managedInstall && install.state === "paused" && install.errorCode === "store.program_missing") {
       return [bar, { id: "program", label: t("Choose the program"), icon: OPEN_ICON, run: pickProgram }, cancel];
@@ -340,7 +343,8 @@ function actionsFor(game: Game, running: boolean, install: InstallProgress | und
   }
   const play: Action = {
     id: "play",
-    label: !game.installed ? t("Install") : running ? t("Resume") : t("Play"),
+    label: !game.installed && !game.managedInstall && externalInstall(game.source) && useStore.getState().settings?.aster?.allowExternalInstallClient === true
+      ? t("Open {store}", { store: sourceLabel(game) }) : !game.installed ? t("Install") : running ? t("Resume") : t("Play"),
     primary: true,
     icon: game.installed ? PLAY_ICON : DOWNLOAD,
     run: () => {
@@ -598,6 +602,7 @@ export function Details() {
   }, [detailsId, game?.source, canLoadAchievements, allowPublicCatalog, achievements, achRevision, associationRevision, steamSession, launcherProgress]);
 
 
+  const publisherNote = game ? publisherInstallNotice(game, !!install) : undefined;
   const installOrigin = () => activityOrigin(actionList.current?.querySelector(".btn-play"));
   // A bundle with parts to leave out asks first.
   const beginInstall = async (anyway = false) => {
@@ -1006,7 +1011,7 @@ export function Details() {
           {info?.genres?.slice(0, 3).map((g) => <span key={g}>{g}</span>)}
         </motion.div>
         <motion.div className="details-title" {...(sharing && shared?.logo ? still : enter(0.02))}>
-          <Img srcs={game.art.logo.length ? game.art.logo : info?.logo ?? []} className="details-logo" trim />
+          <Img srcs={[...new Set([...game.art.logo, ...(info?.logo ?? [])])]} className="details-logo" trim />
           <GameName name={game.name} />
         </motion.div>
 
@@ -1072,6 +1077,7 @@ export function Details() {
           ))}
         </motion.div>
 
+        {publisherNote && <p className="details-note is-info">{publisherNote}</p>}
         {isStoreItem(game) && game.source === "steam" && <p className="details-note is-info">{t("Steam purchases are unavailable in Aster")}</p>}
         {game.steamLicenseRevoked && <p className="details-note">{t("This game is no longer shared with your account")}</p>}
         {game.steamFamilyPoolSize || game.steamFamilyCopies ? <SteamFamily game={game} details friends={friends} /> : friends}

@@ -1,4 +1,10 @@
 {
+  "Artwork temporarily unavailable": "Зображення тимчасово недоступні",
+  "Download interrupted": "Завантаження перервано",
+  "Epic sign-in expired": "Термін дії входу в Epic минув",
+  "Invalid GOG sign-in state. Request a new code.": "Недійсний стан входу в GOG. Запитайте новий код.",
+  "Allow external game installers": "Дозволити зовнішні інсталятори ігор",
+  "External game installers are disabled. {store} is required for this game.": "Зовнішні інсталятори ігор вимкнено. Для цієї гри потрібен {store}.",
   "Cooling": "Охолодження",
   "Lights": "Підсвічування",
   "Power and keys": "Живлення та клавіші",
@@ -5953,5 +5959,11 @@
   "The voice assistant could not start.": "Не вдалося запустити голосового помічника.",
   "Assistant language": "Мова помічника",
   "Download the voice model?": "Завантажити голосову модель?",
-  "You don’t have the voice model for this language yet.": "У тебе ще немає голосової моделі для цієї мови."
+  "You don’t have the voice model for this language yet.": "У тебе ще немає голосової моделі для цієї мови.",
+  "Steam version available": "Доступна версія Steam",
+  "This Steam edition can install without EA app. An EA account is still required.": "Цю версію Steam можна встановити без EA app. Обліковий запис EA все одно потрібен.",
+  "Add the free Steam edition to your Steam library once, then refresh Aster. An EA account is still required.": "Додайте безплатну версію до бібліотеки Steam один раз, а потім оновіть Aster. Обліковий запис EA все одно потрібен.",
+  "View Steam edition": "Переглянути версію Steam",
+  "Demo": "Демо",
+  "Preview only: test account, no real sign-in.": "Лише попередній перегляд: тестовий обліковий запис, без справжнього входу."
 }

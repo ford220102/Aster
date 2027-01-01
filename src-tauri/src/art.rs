@@ -75,15 +75,87 @@ pub async fn resolve(games: Vec<Lookup>, sgdb_key: String) -> HashMap<String, Re
                     if steam_app_id.is_some() { break; }
                     steam_app_id = steam_search(&http, name).await;
                 }
+                let publisher_art_checked = matches!(g.source.as_str(), "ea" | "ubisoft" | "battlenet");
                 if let Some(appid) = steam_app_id {
                     art.extend(&steam_cdn_art(appid));
+                    // New games may have only content-addressed store assets; the old
+                    // library_600x900.jpg and logo.png URLs sometimes return 404.
+                    if publisher_art_checked {
+                        art.extend(&steam_store_picture_art(&http, appid).await);
+                    }
                 }
-                (g.id, ResolvedArt { art, steam_app_id, at: now(), aliases: !g.aliases.is_empty(), official_title, ..Default::default() })
+                (g.id, ResolvedArt { art, steam_app_id, at: now(), aliases: !g.aliases.is_empty(), official_title, publisher_art_checked, publisher_art_revision: if publisher_art_checked { PUBLISHER_ART_REVISION } else { 0 }, ..Default::default() })
             }
         })
-        .buffer_unordered(6)
+        .buffer_unordered(3)
         .collect()
         .await
+}
+
+/// Only public asset paths for the matched app from Steam's own CDN are accepted.
+fn steam_store_picture_url(value: &Value, appid: u32) -> Option<String> {
+    let raw = value.as_str()?;
+    let url = reqwest::Url::parse(raw).ok()?;
+    let host = url.host_str()?;
+    let app = format!("/steam/apps/{appid}/");
+    (url.scheme() == "https" && url.port().is_none() && url.username().is_empty() && url.password().is_none()
+        && (host == "steamstatic.com" || host.ends_with(".steamstatic.com")) && url.path().contains(&app))
+        .then(|| url.to_string())
+}
+
+#[cfg(test)]
+#[test]
+fn steam_publisher_art_cannot_use_another_app_or_untrusted_host() {
+    let source = serde_json::json!("https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/3354750/abc/capsule.jpg?t=1");
+    assert!(steam_store_picture_url(&source, 3354750).is_some());
+    assert!(steam_store_picture_url(&source, 2807960).is_none());
+    for bad in ["https://evil.steamstatic.com.invalid/steam/apps/3354750/a.jpg", "file:///steam/apps/3354750/a.jpg",
+        "https://x@shared.akamai.steamstatic.com/steam/apps/3354750/a.jpg"] {
+        assert!(steam_store_picture_url(&serde_json::json!(bad), 3354750).is_none());
+    }
+}
+
+pub(crate) const PUBLISHER_ART_REVISION: u8 = 2;
+
+fn demo_parent_app(data: &Value, appid: u32) -> Option<u32> {
+    if data.get("type")?.as_str()? != "demo" { return None; }
+    let raw = data.get("fullgame")?.get("appid")?;
+    let parent = raw.as_str().and_then(|id| id.parse::<u32>().ok())
+        .or_else(|| raw.as_u64().and_then(|id| u32::try_from(id).ok()))?;
+    (parent != 0 && parent != appid).then_some(parent)
+}
+
+#[test]
+#[cfg(test)]
+fn demo_parent_is_catalog_art_only() {
+    assert_eq!(demo_parent_app(&json!({"type":"demo","fullgame":{"appid":"2842040"}}), 3515950), Some(2842040));
+    assert_eq!(demo_parent_app(&json!({"type":"game","fullgame":{"appid":"2842040"}}), 3515950), None);
+    assert_eq!(demo_parent_app(&json!({"type":"demo","fullgame":{"appid":"3515950"}}), 3515950), None);
+}
+
+async fn steam_store_picture_art(http: &reqwest::Client, appid: u32) -> Art {
+    let id = appid.to_string();
+    let mut art = Art::default();
+    let Some(response) = get_json(http.get("https://store.steampowered.com/api/appdetails")
+        .query(&[("appids", id.as_str()), ("l", "english")]).timeout(Duration::from_secs(8))).await else {
+        return art;
+    };
+    let Some(data) = response.get(&id).and_then(|row| row.get("data")) else { return art; };
+    // A real demo's Steam appdetails explicitly names its full game. Its official
+    // art can fill missing demo posters; the demo app id and ownership never change.
+    if let Some(parent) = demo_parent_app(data, appid) {
+        art.cover.extend(steam_cdn_art(parent).cover);
+    }
+    // Prefer original header over tiny 184x69 and 231x87 capsules.
+    for key in ["header_image", "capsule_image", "capsule_imagev5"] {
+        if let Some(url) = data.get(key).and_then(|value| steam_store_picture_url(value, appid)) {
+            if !art.cover.contains(&url) { art.cover.push(url); }
+        }
+    }
+    if let Some(url) = data.get("background_raw").and_then(|value| steam_store_picture_url(value, appid)) {
+        art.hero.push(url);
+    }
+    art
 }
 
 /// Lowercase alphanumerics only, so "DOOM Eternal™" and "Doom Eternal" compare equal.

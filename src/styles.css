@@ -636,6 +636,7 @@ html[data-fast-navigation] :is(.grid-scroll, .setup-scroll-viewport) { scroll-be
 .cover-frame > .cover-img-fitted { position: relative; object-fit: contain; }
 .cover-frame > .cover-img-fitted.is-flush { object-fit: fill; }
 .cover-frame > .cover-img-fitted.is-cropped { object-fit: cover; }
+.cover-fallback-name { position: absolute; inset: auto .5rem .65rem; color: white; text-shadow: 0 1px 5px #000; font-size: .92rem; font-weight: 650; overflow-wrap: anywhere; pointer-events: none; }
 .details-card-frame .details-card-img.preserve-cover { object-fit: contain; }
 .cover-image-fill {
   position: absolute;

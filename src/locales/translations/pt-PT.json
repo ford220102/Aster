@@ -1,4 +1,10 @@
 {
+  "Artwork temporarily unavailable": "Imagens temporariamente indisponíveis",
+  "Download interrupted": "Transferência interrompida",
+  "Epic sign-in expired": "A sessão da Epic expirou",
+  "Invalid GOG sign-in state. Request a new code.": "Estado de início de sessão do GOG inválido. Peça um novo código.",
+  "Allow external game installers": "Permitir instaladores externos de jogos",
+  "External game installers are disabled. {store} is required for this game.": "Os instaladores externos de jogos estão desativados. Este jogo requer {store}.",
   "Cooling": "Arrefecimento",
   "Lights": "Luzes",
   "Power and keys": "Energia e teclas",
@@ -5939,5 +5945,11 @@
   "The voice assistant could not start.": "Não foi possível iniciar o assistente de voz.",
   "Assistant language": "Idioma do assistente",
   "Download the voice model?": "Transferir o modelo de voz?",
-  "You don’t have the voice model for this language yet.": "Ainda não tens o modelo de voz deste idioma."
+  "You don’t have the voice model for this language yet.": "Ainda não tens o modelo de voz deste idioma.",
+  "Steam version available": "Versão Steam disponível",
+  "This Steam edition can install without EA app. An EA account is still required.": "Esta edição Steam pode ser instalada sem a EA app. Continua a ser necessária uma conta EA.",
+  "Add the free Steam edition to your Steam library once, then refresh Aster. An EA account is still required.": "Adiciona uma vez a edição gratuita à biblioteca Steam e atualiza o Aster. Continua a ser necessária uma conta EA.",
+  "View Steam edition": "Ver edição Steam",
+  "Demo": "Demo",
+  "Preview only: test account, no real sign-in.": "Apenas pré-visualização: conta de teste, sem início de sessão real."
 }

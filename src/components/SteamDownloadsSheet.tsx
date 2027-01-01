@@ -4,7 +4,7 @@ import qrcode from "qrcode-generator";
 import { errorText, t } from "../i18n";
 import { Layer } from "../input";
 import { toast } from "../store";
-import { onSteamDownloadsQr, steamDownloadsCancelSignIn, steamDownloadsSignIn, type SteamDownloadsStatus } from "../steamDownloads";
+import { onSteamDownloadsQr, steamDownloadsCancelSignIn, steamDownloadsSignIn, validSteamQr, type SteamDownloadsStatus } from "../steamDownloads";
 import { AccountCard } from "./AccountCard";
 import { AsterLoader } from "./AsterLoader";
 import { QrFailed } from "./SteamSignIn";
@@ -27,11 +27,16 @@ export function SteamDownloadsSheet({ onDone, onClose }: { onDone: (status: Stea
     setScanned(false);
     setError(null);
     const events = onSteamDownloadsQr((event) => {
+      if (!live) return;
+      if (event.step === "invalid" || (event.step === "code" && !validSteamQr(event.url))) {
+        setUrl(null); setError(t("Not signed in")); void steamDownloadsCancelSignIn(); return;
+      }
       if (event.step === "code") { setUrl(event.url); setScanned(false); }
       else setScanned(true);
     });
     void events.ready.then(() => live ? steamDownloadsSignIn() : Promise.reject(null)).then((status) => {
       if (!live) return;
+      if (!status.linked || !status.sameAccount) { setError(t("Not signed in")); return; }
       finished.current = true;
       toast(t("Installs without the Steam window are on"), "good");
       onDone(status);
@@ -46,11 +51,13 @@ export function SteamDownloadsSheet({ onDone, onClose }: { onDone: (status: Stea
   }, [attempt]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const qr = useMemo(() => {
-    if (!url) return null;
-    const code = qrcode(0, "M");
-    code.addData(url);
-    code.make();
-    return code.createDataURL(6, 16);
+    if (!validSteamQr(url)) return null;
+    try {
+      const code = qrcode(0, "M");
+      code.addData(url);
+      code.make();
+      return code.createDataURL(6, 16);
+    } catch { return null; }
   }, [url]);
 
   // Without a code there is nothing to scan: the reason takes the first line and the second keeps

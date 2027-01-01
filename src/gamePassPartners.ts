@@ -32,3 +32,8 @@ export function partnerLibrary(games: Game[]) {
     return source && entries.get(partnerKey(source, listing.name))?.game;
   };
 }
+
+/** A matched publisher game remains in its own store collection, even when also on Game Pass. */
+export function xboxPassCollectionIds(pass: readonly Pick<Game, "id" | "source">[]) {
+  return new Set(pass.filter(game => game.source === "xbox").map(game => game.id));
+}

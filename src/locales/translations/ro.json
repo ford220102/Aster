@@ -1,4 +1,10 @@
 {
+  "Artwork temporarily unavailable": "Imaginile sunt temporar indisponibile",
+  "Download interrupted": "Descărcarea a fost întreruptă",
+  "Epic sign-in expired": "Autentificarea Epic a expirat",
+  "Invalid GOG sign-in state. Request a new code.": "Stare de autentificare GOG nevalidă. Solicită un cod nou.",
+  "Allow external game installers": "Permite programele externe de instalare a jocurilor",
+  "External game installers are disabled. {store} is required for this game.": "Programele externe de instalare a jocurilor sunt dezactivate. Acest joc necesită {store}.",
   "Cooling": "Răcire",
   "Lights": "Lumini",
   "Power and keys": "Alimentare și taste",
@@ -5939,5 +5945,11 @@
   "The voice assistant could not start.": "Asistentul vocal nu a putut fi pornit.",
   "Assistant language": "Limba asistentului",
   "Download the voice model?": "Descarci modelul vocal?",
-  "You don’t have the voice model for this language yet.": "Nu ai încă modelul vocal pentru această limbă."
+  "You don’t have the voice model for this language yet.": "Nu ai încă modelul vocal pentru această limbă.",
+  "Steam version available": "Versiune Steam disponibilă",
+  "This Steam edition can install without EA app. An EA account is still required.": "Această versiune Steam se poate instala fără EA app. Un cont EA rămâne necesar.",
+  "Add the free Steam edition to your Steam library once, then refresh Aster. An EA account is still required.": "Adaugă o dată versiunea gratuită în biblioteca Steam, apoi actualizează Aster. Un cont EA rămâne necesar.",
+  "View Steam edition": "Vezi versiunea Steam",
+  "Demo": "Demo",
+  "Preview only: test account, no real sign-in.": "Doar previzualizare: cont de test, fără autentificare reală."
 }

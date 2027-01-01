@@ -41,7 +41,9 @@ fn canonical(title: &str) -> String {
     key = format!(" {key} ")
         .replace(" game of the year edition ", " goty ")
         .replace(" game of the year ", " goty ")
-        .replace(" goty edition ", " goty ");
+        .replace(" goty edition ", " goty ")
+        // Storefronts may call the same demo "Free Demo". Never drop the demo marker itself.
+        .replace(" free demo ", " demo ");
     key.trim().to_owned()
 }
 
@@ -224,6 +226,13 @@ pub(crate) fn unique<T, I: PartialEq>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn free_demo_matches_demo_but_never_the_full_game() {
+        assert_eq!(score("Star Wars Outlaws Demo", "Star Wars Outlaws - Free Demo"), 2);
+        assert_eq!(score("Star Wars Outlaws Demo", "Star Wars Outlaws"), 0);
+        assert_eq!(score("Star Wars Outlaws Demo", "Star Wars Outlaws 2 - Free Demo"), 0);
+    }
 
     #[test]
     fn details_match_a_unique_edition_and_preserve_sequels() {

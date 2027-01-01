@@ -129,7 +129,16 @@ export const steamLanguage = () => STEAM[lang] ?? "english";
 const NO_DESKTOP_BRIDGE = /reading '(?:invoke|transformCallback|metadata)'|__TAURI(?:_INTERNALS)?__/;
 export const errorText = (e: unknown) => {
   const text = String(e).replace("Settings → Accounts", "Settings → Library → Accounts");
-  return NO_DESKTOP_BRIDGE.test(text) ? t("Available in the desktop app") : t(text);
+  if (NO_DESKTOP_BRIDGE.test(text)) return t("Available in the desktop app");
+  // Native errors often append an OS/network detail to a stable, translatable message.
+  // Localize its known prefix, retaining the technical diagnostic verbatim.
+  if (catalog[text] !== undefined) return t(text);
+  const separator = text.indexOf(": ");
+  if (separator > 0) {
+    const prefix = text.slice(0, separator);
+    if (catalogText(prefix)) return `${t(prefix)}: ${text.slice(separator + 2)}`;
+  }
+  return t(text);
 };
 
 /**

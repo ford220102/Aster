@@ -9,7 +9,7 @@ $setup = $assembly.GetType('Aster.Setup.SetupWindow', $true)
 $hidden = [Reflection.BindingFlags]'NonPublic,Instance'
 $static = [Reflection.BindingFlags]'NonPublic,Static'
 [string]$folder = Join-Path $env:ProgramFiles 'Aster'
-$instance = $setup.GetConstructors($hidden)[0].Invoke(@($folder, $true, $true, $true, $false, $null, $null, $null))
+$instance = $setup.GetConstructors($hidden)[0].Invoke(@($folder, $true, $true, $true, $false, $false, $null, $null, $null))
 $window = $setup.GetField('Window',$hidden).GetValue($instance)
 if ($window.Width -ne 872 -or $window.Height -ne 592 -or $window.FindName('Folder').Text -ne $folder -or !$window.Icon -or !$window.FindName('Eye')) { throw 'Unexpected setup layout.' }
 if ($window.Title -ne 'Aster Setup' -or $window.FindName('Primary').Content -ne 'Next' -or $window.FindName('Cancel').Content -ne 'Cancel') { throw 'Expected English setup controls.' }
@@ -25,7 +25,7 @@ if ($Preview) {
     try { $encoder.Save($image) } finally { $image.Dispose() }
 }
 # A syntactically valid nonce without a waiting setup is not consent.
-$orphan = $setup.GetConstructors($hidden)[0].Invoke(@($folder, $true, $true, $true, $true, $null, $null, ('Local\AsterSetupHandOff-' + [Guid]::NewGuid().ToString('N'))))
+$orphan = $setup.GetConstructors($hidden)[0].Invoke(@($folder, $true, $true, $true, $false, $true, $null, $null, ('Local\AsterSetupHandOff-' + [Guid]::NewGuid().ToString('N'))))
 if ($setup.GetField('accepted',$hidden).GetValue($orphan) -or $setup.GetField('page',$hidden).GetValue($orphan).ToString() -ne 'Welcome') { throw 'Orphaned installer skipped consent.' }
 # Exercise hidden WPF controls in reduced motion, without showing or running the installer.
 $setup.GetField('motion',$hidden).SetValue($instance,$false)
@@ -53,9 +53,11 @@ Invoke-SetupButton $window Primary
 Invoke-SetupButton $window Primary
 Assert-SetupPage Where Next
 Invoke-SetupButton $window Primary
+Assert-SetupPage Access Next
+Invoke-SetupButton $window Primary
 Assert-SetupPage Shortcuts Install
 if (!$setup.GetField('accepted',$hidden).GetValue($instance) -or $window.FindName('Cancel').Content -ne 'Cancel') { throw 'Missing consent or cancel.' }
-$decline = $setup.GetConstructors($hidden)[0].Invoke(@($folder, $true, $true, $true, $false, $null, $null, $null))
+$decline = $setup.GetConstructors($hidden)[0].Invoke(@($folder, $true, $true, $true, $false, $false, $null, $null, $null))
 $setup.GetField('motion',$hidden).SetValue($decline,$false)
 $declineWindow = $setup.GetField('Window',$hidden).GetValue($decline)
 Invoke-SetupButton $declineWindow Primary

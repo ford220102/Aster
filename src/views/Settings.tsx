@@ -821,6 +821,8 @@ export function Settings({ active }: { active: boolean }) {
         setRowId("acc-steam");
       } },
       { kind: "group", label: t("Library management") },
+      { kind: "toggle", id: "external-install-client", label: t("Allow external game installers"), value: prefs?.allowExternalInstallClient === true,
+        set: (allowExternalInstallClient) => set({ allowExternalInstallClient }) },
       { kind: "button", id: "rescan", label: t("Refresh library"), run: refreshInstalledLibrary },
       { kind: "button", id: "hidden-games", label: t("Hidden games"), value: String(hidden.length), run: () => setFlow("hiddenGames") },
       { kind: "toggle", id: "steam-hidden-games", label: t("Hide games hidden in Steam"), value: prefs?.steamHiddenGames !== false,

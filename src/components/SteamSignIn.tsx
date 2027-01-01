@@ -7,7 +7,7 @@ import { ease, screenEntryDuration } from "../motion";
 import { usePanelEntry } from "../panelMotion";
 import { sound } from "../sound";
 import { rescan } from "../store";
-import { forgetSteamDownloadsStatus, onSteamDownloadsQr, steamDownloadsCancelSignIn, steamQrSignIn } from "../steamDownloads";
+import { forgetSteamDownloadsStatus, onSteamDownloadsQr, steamDownloadsCancelSignIn, steamQrSignIn, validSteamQr } from "../steamDownloads";
 import type { AccountsStatus } from "../types";
 import { AccountCard, type AccountAction } from "./AccountCard";
 import { AsterLoader } from "./AsterLoader";
@@ -78,6 +78,10 @@ export function SteamSignIn({ signInAnotherWay, onChange, onClose, intro, cancel
     setPhase("preparing");
     const events = onSteamDownloadsQr((event) => {
       if (!live) return;
+      if (event.step === "invalid" || (event.step === "code" && !validSteamQr(event.url))) {
+        setUrl(null); setError(t("Not signed in")); setPhase("error");
+        void steamDownloadsCancelSignIn(); return;
+      }
       if (event.step === "code") { setUrl(event.url); setPhase("code"); }
       else setPhase(event.step);
     });
@@ -113,11 +117,13 @@ export function SteamSignIn({ signInAnotherWay, onChange, onClose, intro, cancel
   };
 
   const qr = useMemo(() => {
-    if (!url) return null;
-    const code = qrcode(0, "M");
-    code.addData(url);
-    code.make();
-    return code.createDataURL(6, 16);
+    if (!validSteamQr(url)) return null;
+    try {
+      const code = qrcode(0, "M");
+      code.addData(url);
+      code.make();
+      return code.createDataURL(6, 16);
+    } catch { return null; }
   }, [url]);
 
   const busy = phase === "approved" || phase === "web" || phase === "done";

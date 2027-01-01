@@ -1,4 +1,10 @@
 {
+  "Artwork temporarily unavailable": "画像は一時的に利用できません",
+  "Download interrupted": "ダウンロードが中断されました",
+  "Epic sign-in expired": "Epic のログインの有効期限が切れました",
+  "Invalid GOG sign-in state. Request a new code.": "GOG のログイン状態が無効です。新しいコードをリクエストしてください。",
+  "Allow external game installers": "外部ゲームインストーラーを許可",
+  "External game installers are disabled. {store} is required for this game.": "外部ゲームインストーラーは無効です。このゲームには {store} が必要です。",
   "Cooling": "冷却",
   "Lights": "ライト",
   "Power and keys": "電源とキー",
@@ -5907,5 +5913,11 @@
   "The voice assistant could not start.": "音声アシスタントを起動できませんでした。",
   "Assistant language": "アシスタントの言語",
   "Download the voice model?": "音声モデルをダウンロードしますか？",
-  "You don’t have the voice model for this language yet.": "この言語の音声モデルはまだありません。"
+  "You don’t have the voice model for this language yet.": "この言語の音声モデルはまだありません。",
+  "Steam version available": "Steam版あり",
+  "This Steam edition can install without EA app. An EA account is still required.": "このSteam版はEA appなしでインストールできます。EAアカウントは引き続き必要です。",
+  "Add the free Steam edition to your Steam library once, then refresh Aster. An EA account is still required.": "無料のSteam版を一度Steamライブラリに追加してからAsterを更新してください。EAアカウントは引き続き必要です。",
+  "View Steam edition": "Steam版を表示",
+  "Demo": "体験版",
+  "Preview only: test account, no real sign-in.": "プレビュー専用：テストアカウントで、実際のログインは行いません。"
 }

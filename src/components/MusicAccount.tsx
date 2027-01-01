@@ -216,17 +216,19 @@ function YouTubeAccount({ startPairing = false, forceSignIn = false, completion 
   const autoStart = useRef(startPairing);
   const starting = useRef(false);
   const checking = useRef(false);
+  const closed = useRef(false);
+  const interactive = useRef(false);
   const pending = phase === "waiting" || phase === "verifying";
   const connected = phase === "connected";
   useEffect(() => {
     if (autoStart.current || starting.current || busy || (phase !== undefined && !pending)) return;
     let live = true;
     const refresh = () => {
-      if (checking.current || starting.current) return;
+      if (closed.current || checking.current || starting.current) return;
       checking.current = true;
       void youtubeMusicStatus().then(({ phase }) => {
-        if (live) setPhase(phase);
-      }, () => { if (live) setPhase("failed"); }).finally(() => { checking.current = false; });
+        if (live && !closed.current) setPhase(phase);
+      }, () => { if (live && !closed.current) setPhase("failed"); }).finally(() => { checking.current = false; });
     };
     refresh();
     const poll = pending ? window.setInterval(refresh, 850) : undefined;
@@ -235,21 +237,25 @@ function YouTubeAccount({ startPairing = false, forceSignIn = false, completion 
   }, [busy, pending, phase]);
   const statusMark = useConnectionFeedback(phase === undefined ? undefined : connected, completion, onConnected);
   const confirm = async (verify = false) => {
-    if (starting.current) return;
+    if (closed.current || starting.current) return;
     starting.current = true;
+    interactive.current = true;
     setBusy(true);
-    try { setPhase((await (verify ? youtubeMusicVerify() : youtubeMusicStart())).phase); }
-    catch { setPhase("failed"); }
-    finally { starting.current = false; setBusy(false); }
+    try {
+      const status = await (verify ? youtubeMusicVerify() : youtubeMusicStart());
+      if (!closed.current) setPhase(status.phase);
+    } catch { if (!closed.current) setPhase("failed"); }
+    finally { starting.current = false; interactive.current = false; if (!closed.current) setBusy(false); }
   };
   const startAutomatically = async () => {
-    if (!autoStart.current) return;
+    if (closed.current || !autoStart.current) return;
     autoStart.current = false;
     if (!forceSignIn) {
       starting.current = true;
       setBusy(true);
       try {
         const current = await youtubeMusicStatus();
+        if (closed.current) return;
         if (current.phase === "connected" || current.phase === "verifying") {
           setPhase(current.phase);
           return;
@@ -258,14 +264,16 @@ function YouTubeAccount({ startPairing = false, forceSignIn = false, completion 
         // Let the interactive attempt report the failure.
       } finally {
         starting.current = false;
-        setBusy(false);
+        if (!closed.current) setBusy(false);
       }
     }
-    void confirm();
+    if (!closed.current) void confirm();
   };
   const close = () => {
+    if (closed.current) return;
+    closed.current = true;
     autoStart.current = false;
-    if (pending) void youtubeMusicCancel().catch(() => {});
+    if (pending || interactive.current) void youtubeMusicCancel().catch(() => {});
     onClose();
   };
   const verifyAction: AccountAction = { id: "verify", icon: "sync", label: t("Verify sign-in"), run: () => void confirm(true) };

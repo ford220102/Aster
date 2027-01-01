@@ -408,6 +408,7 @@ const TRANSFER_FAILURES: &[(Code, &str)] = &[
     (Code::SteamLicenseRevoked, "license-revoked"),
     (Code::SteamGameUnavailable, "game-unavailable"),
     (Code::SteamInstallPathUnverified, "install-path-unverified"),
+    (Code::SteamDirectDeclined, "direct-declined"),
     (Code::SteamDirectDownloadIncomplete, "direct-download-incomplete"),
     (Code::SteamDirectRecordMissing, "direct-record-missing"),
 ];
@@ -426,6 +427,7 @@ pub(crate) const fn message(code: Code) -> &'static str {
         Code::SteamAccountChanged => "Steam is signed in to a different account",
         Code::SteamDiskFull => "Not enough disk space",
         Code::SteamControlUnavailable => "Steam's background update control isn't available",
+        Code::SteamDirectDeclined => "Installs without the Steam window are unavailable",
         Code::SteamLicenseUnverified => "Could not verify the license",
         Code::SteamLicenseRevoked => crate::steam_access::REVOKED,
         Code::SteamGameUnavailable => "Steam game unavailable",
@@ -1070,12 +1072,14 @@ enum Route {
     Wizard,
     /// `steam://install/<appid>`: Steam asks in its own window and Aster follows the result.
     Handoff,
+    /// Aster-only install: the player did not permit a Steam client window.
+    Blocked,
 }
 
 /// Aster never switches Steam's UI connection on. Where it is missing, the install goes through
-/// Aster's own Steam session when one is signed in, and otherwise to Steam itself.
-fn install_route(own_session: bool, connection: bool) -> Route {
-    if own_session { Route::Direct } else if connection { Route::Wizard } else { Route::Handoff }
+/// Aster's own Steam session when one is signed in. Client fallback requires the player's explicit choice.
+fn install_route(own_session: bool, connection: bool, allow_client: bool) -> Route {
+    if own_session { Route::Direct } else if !allow_client { Route::Blocked } else if connection { Route::Wizard } else { Route::Handoff }
 }
 
 /// A wizard that never got to ask Steam (no connection after all, or Steam didn't open) leaves the
@@ -1101,11 +1105,13 @@ fn unanswered(handed: bool, saw_client: bool, waited: Duration) -> Option<Unansw
 #[test]
 fn an_install_never_needs_steams_connection_switched_on() {
     // Aster's own session comes first, with or without the connection.
-    assert_eq!(install_route(true, true), Route::Direct);
-    assert_eq!(install_route(true, false), Route::Direct);
+    assert_eq!(install_route(true, true, true), Route::Direct);
+    assert_eq!(install_route(true, false, false), Route::Direct);
     // Without it, the wizard only where Steam already offers the connection.
-    assert_eq!(install_route(false, true), Route::Wizard);
-    assert_eq!(install_route(false, false), Route::Handoff);
+    assert_eq!(install_route(false, true, true), Route::Wizard);
+    assert_eq!(install_route(false, true, false), Route::Blocked);
+    assert_eq!(install_route(false, false, true), Route::Handoff);
+    assert_eq!(install_route(false, false, false), Route::Blocked);
     // Only a wizard that never reached Steam is handed over; what Steam answered stands.
     assert!(wizard_unreachable(Code::SteamControlUnavailable) && wizard_unreachable(Code::SteamClientUnavailable));
     for answered in [Code::SteamBusy, Code::SteamDiskFull, Code::SteamNoLibrary, Code::SteamAccountChanged,
@@ -1193,7 +1199,7 @@ fn installation_player(requested: bool, player: Option<u32>) -> Result<Option<st
 
 /// Reserve the requested order before workers touch the disks. A restored
 /// transfer has no destination choice and must never submit a new install.
-pub fn start(app: &AppHandle, id: &str, already_installed: bool, location: Option<String>, player: Option<u32>) -> Result<(), String> {
+pub fn start(app: &AppHandle, id: &str, already_installed: bool, location: Option<String>, player: Option<u32>, allow_client: bool) -> Result<(), String> {
     let appid = appid_of(id)?;
     let requested = !already_installed && location.as_ref().is_some_and(|root| !root.is_empty());
     let player = installation_player(requested, player)?;
@@ -1244,7 +1250,7 @@ pub fn start(app: &AppHandle, id: &str, already_installed: bool, location: Optio
         #[cfg(not(windows))]
         let own_session = false;
         #[cfg_attr(not(windows), allow(unused_mut))]
-        let mut route = install_route(own_session, connection());
+        let mut route = install_route(own_session, connection(), allow_client);
         // A new install goes through Aurelia when its Steam session is set up: no Steam window,
         // no place in Steam's queue. Steam's own install stays for everything Aurelia declines
         // before writing a file.
@@ -1260,7 +1266,7 @@ pub fn start(app: &AppHandle, id: &str, already_installed: bool, location: Optio
                 crate::aurelia_steam::Outcome::Failed(error) => return job.finish_with(&app, &id, "error", 0, Some(&typed(error))),
                 crate::aurelia_steam::Outcome::Unavailable(_) => {
                     if job.detach_pending() { return job.finish(&app, &id, "canceled", 0, None); }
-                    route = install_route(false, connection());
+                    route = install_route(false, connection(), allow_client);
                     if route == Route::Wizard { job.1 = Some(queue::Ticket::enqueue(&app, appid, &id, player)); }
                 }
             }
@@ -1289,6 +1295,9 @@ pub fn start(app: &AppHandle, id: &str, already_installed: bool, location: Optio
                     crate::failure::log("INFO", error.code, &format!("Steam operation {appid}: the wizard never reached Steam"));
                 }
             }
+        }
+        if !allow_client || route == Route::Blocked {
+            return job.finish(&app, &id, "error", 0, Some(Code::SteamDirectDeclined));
         }
         hand_over(&app, &id, job, appid);
     });

@@ -68,6 +68,7 @@ export function DiscordAccount({ active = true, onClose }: { active?: boolean; o
     if (!active) return;
     onClose();
     openDiscordSection(connected ? "settings" : "servers");
+    if (!connected) void openDiscordWeb();
   }, [active]); // eslint-disable-line react-hooks/exhaustive-deps
   return null;
 }

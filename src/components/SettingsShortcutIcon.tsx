@@ -1,5 +1,6 @@
 // Aster, © 2026 LoZazaMastro. GPL-3.0-or-later with the terms in NOTICE.md: keep this line.
-import { ShortcutGlyph, useShortcutIcons } from "./ShortcutGlyph";
+import { ShortcutGlyph, type ShortcutIcons } from "./ShortcutGlyph";
+import fixedIcons from "../assets/shortcuts/settings-icon-catalog.json";
 import { AsterVisionIcon } from "./AsterVisionIcon";
 import { SettingsServiceIcon } from "./SettingsServiceIcons";
 import type { ReactNode } from "react";
@@ -41,6 +42,7 @@ const settingsIcons: Record<string, string> = {
   "add": "square-plus",
   "hidden-games": "eye-off",
   "steam-hidden-games": "eye-off",
+  "external-install-client": "download",
   // Andrea, 9 Dec (126): manage installed games, laid out like Steam's storage page.
   "installed-games": "server",
   "installed-drive": "server-2",
@@ -423,7 +425,7 @@ export function hasSettingsShortcut(id: string) { return id === "in-game" || ach
 
 export function SettingsShortcutIcon({ id, fallback }: { id: string; fallback?: ReactNode }) {
   const name = iconName(id) ?? "adjustments";
-  const catalog = useShortcutIcons(!achievementLogo(id) && id !== "in-game");
+  const catalog = fixedIcons as unknown as ShortcutIcons;
   if (id === "in-game") return <AsterVisionIcon />;
   if (achievementLogo(id)) return <span className="aster-icon" aria-hidden="true"><SettingsServiceIcon service={id} /></span>;
   const icon = catalog?.[name + "-outline"];

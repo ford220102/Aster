@@ -518,7 +518,7 @@ pub(crate) fn install(app: &AppHandle, id: &str, appid: u32, root: &str, player:
             crate::aurelia_library::let_steam_read_new_installs(app);
         }
         Outcome::Canceled => crate::log::info(&format!("steam downloads {id}: stopped")),
-        Outcome::Unavailable(why) => crate::log::info(&format!("steam downloads {id}: using Steam instead ({why})")),
+        Outcome::Unavailable(why) => crate::log::info(&format!("steam downloads {id}: direct download unavailable ({why})")),
         Outcome::Failed(error) => crate::log::warn(&format!("steam downloads {id}: {error}")),
     }
     outcome

@@ -2,6 +2,12 @@ import type { Catalog } from "../i18n";
 
 /** French, keyed by the English text in the code. */
 export const fr: Catalog = {
+  "Artwork temporarily unavailable": "Illustrations temporairement indisponibles",
+  "Download interrupted": "Téléchargement interrompu",
+  "Epic sign-in expired": "La connexion à Epic a expiré",
+  "Invalid GOG sign-in state. Request a new code.": "État de connexion GOG invalide. Demandez un nouveau code.",
+  "Allow external game installers": "Autoriser les programmes d’installation de jeux externes",
+  "External game installers are disabled. {store} is required for this game.": "Les programmes d’installation de jeux externes sont désactivés. Ce jeu nécessite {store}.",
   "App": "Appli",
   "Black": "Noir",
   "Download error": "Erreur de téléchargement",
@@ -1045,4 +1051,10 @@ export const fr: Catalog = {
   "OK": "OK",
   "Show controller shortcuts": "Afficher les raccourcis de la manette",
   "See again what the controller does everywhere, in games too: the Control Center, the window dashboard, the volume, the mouse and keyboard.": "Revoyez ce que fait la manette partout, même dans les jeux : Centre de contrôle, Gestion des fenêtres, volume, souris et clavier.",
+  "Steam version available": "Version Steam disponible",
+  "This Steam edition can install without EA app. An EA account is still required.": "Cette version Steam peut être installée sans EA app. Un compte EA reste nécessaire.",
+  "Add the free Steam edition to your Steam library once, then refresh Aster. An EA account is still required.": "Ajoutez une fois la version Steam gratuite à votre bibliothèque Steam, puis actualisez Aster. Un compte EA reste nécessaire.",
+  "View Steam edition": "Voir la version Steam",
+  "Demo": "Démo",
+  "Preview only: test account, no real sign-in.": "Aperçu uniquement : compte de test, sans connexion réelle.",
 };

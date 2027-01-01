@@ -1,4 +1,10 @@
 {
+  "Artwork temporarily unavailable": "Grafik er midlertidigt utilgængelig",
+  "Download interrupted": "Download afbrudt",
+  "Epic sign-in expired": "Login til Epic er udløbet",
+  "Invalid GOG sign-in state. Request a new code.": "Ugyldig loginstatus for GOG. Anmod om en ny kode.",
+  "Allow external game installers": "Tillad eksterne spilinstallationsprogrammer",
+  "External game installers are disabled. {store} is required for this game.": "Eksterne spilinstallationsprogrammer er deaktiveret. Dette spil kræver {store}.",
   "Cooling": "Køling",
   "Lights": "Lys",
   "Power and keys": "Strøm og taster",
@@ -5925,5 +5931,11 @@
   "The voice assistant could not start.": "Stemmeassistenten kunne ikke starte.",
   "Assistant language": "Assistentens sprog",
   "Download the voice model?": "Vil du downloade stemmemodellen?",
-  "You don’t have the voice model for this language yet.": "Du har ikke stemmemodellen til dette sprog endnu."
+  "You don’t have the voice model for this language yet.": "Du har ikke stemmemodellen til dette sprog endnu.",
+  "Steam version available": "Steam-version tilgængelig",
+  "This Steam edition can install without EA app. An EA account is still required.": "Denne Steam-version kan installeres uden EA app. En EA-konto er stadig påkrævet.",
+  "Add the free Steam edition to your Steam library once, then refresh Aster. An EA account is still required.": "Tilføj den gratis Steam-version til dit Steam-bibliotek én gang, og opdater derefter Aster. En EA-konto er stadig påkrævet.",
+  "View Steam edition": "Se Steam-versionen",
+  "Demo": "Demo",
+  "Preview only: test account, no real sign-in.": "Kun forhåndsvisning: testkonto, ingen rigtig login."
 }

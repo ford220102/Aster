@@ -215,6 +215,13 @@ pub(crate) fn encode(image: &DynamicImage) -> Result<Thumb, String> {
     }
 }
 
+fn portrait_dimensions(width: u32, height: u32, max: u32) -> Option<(u32, u32)> {
+    if width < 2 || height < 3 || width >= height || width * 3 == height * 2 { return None; }
+    // Fit a 2:3 crop within the original pixels and the requested display edge.
+    let units = (max.min(900).min(height) / 3).min(width / 2);
+    (units > 0).then_some((units * 2, units * 3))
+}
+
 fn encode_thumbnail(bytes: &[u8], max: u32, portrait: bool) -> Result<Option<Thumb>, String> {
     if is_animated(bytes) {
         return Ok(None);
@@ -223,13 +230,13 @@ fn encode_thumbnail(bytes: &[u8], max: u32, portrait: bool) -> Result<Option<Thu
     let (width, height) = reader(bytes)?.into_dimensions().map_err(|e| e.to_string())?;
     // Epic returns 675×900 for a 600×900 request. Crop the centre of portrait
     // art only, keeping square icons and landscape fallbacks intact.
-    let crop = portrait && width < height && (width, height) != (600, 900);
-    let (w, h) = match fit(width, height, max) {
-        _ if crop => (600, 900),
-        Some(size) => size,
+    let crop_size = portrait.then(|| portrait_dimensions(width, height, max)).flatten();
+    let crop = crop_size.is_some();
+    let (w, h) = match (crop_size, fit(width, height, max)) {
+        (Some(size), _) | (None, Some(size)) => size,
         // Fits, but a heavy file (a 2.5 MB PNG background): the same pixels as a JPEG decode far faster.
-        None if heavy(bytes) => (width, height),
-        None => return Ok(None),
+        (None, None) if heavy(bytes) => (width, height),
+        (None, None) => return Ok(None),
     };
     let image = reader(bytes)?.decode().map_err(|e| e.to_string())?;
     // `thumbnail_exact` averages every source pixel under each output pixel (an area filter): no
@@ -334,7 +341,12 @@ fn cached_image(path: &Path, max: u32, cache_dir: &Path, portrait: bool) -> Resu
 
 /// Whether the copy is made already, without reading it (`prepare` checks a whole library at a time).
 pub fn is_cached(path: &Path, max: u32, cache_dir: &Path) -> bool {
+    is_cached_image(path, max, cache_dir, false)
+}
+
+fn is_cached_image(path: &Path, max: u32, cache_dir: &Path, portrait: bool) -> bool {
     let Ok((_, name)) = source(path, max) else { return false };
+    let name = if portrait { format!("{name}-portrait") } else { name };
     let copy = ["jpg", "png"].iter().map(|ext| cache_dir.join(format!("{name}.{ext}")))
         .find(|copy| fs::metadata(copy).is_ok_and(|meta| meta.len() > 0))
         .or_else(|| Some(original_marker(cache_dir, &name)).filter(|marker| marker.exists()));
@@ -432,30 +444,34 @@ pub(crate) fn decode_slots() -> Arc<tokio::sync::Semaphore> {
 /// Makes the thumbnails the page is about to ask for (the library's covers, the Home's
 /// backgrounds) while nothing else is happening, one at a time: a request from the page waits for
 /// at most the picture in progress. Returns how many are ready. A second call while one runs does nothing.
-pub async fn prepare(items: Vec<(PathBuf, u32)>, cache_dir: PathBuf) -> usize {
+pub async fn prepare(items: Vec<(PathBuf, u32, bool)>, cache_dir: PathBuf) -> usize {
     use std::sync::atomic::{AtomicBool, Ordering};
     static RUNNING: AtomicBool = AtomicBool::new(false);
     if RUNNING.swap(true, Ordering::AcqRel) {
         return 0;
     }
-    let ready = make_copies(items, cache_dir).await;
+    let ready = make_variant_copies(items, cache_dir).await;
     RUNNING.store(false, Ordering::Release);
     ready
 }
 
 pub(crate) async fn make_copies(items: Vec<(PathBuf, u32)>, cache_dir: PathBuf) -> usize {
+    make_variant_copies(items.into_iter().map(|(path, max)| (path, max, false)).collect(), cache_dir).await
+}
+
+async fn make_variant_copies(items: Vec<(PathBuf, u32, bool)>, cache_dir: PathBuf) -> usize {
     let mut ready = 0;
-    for (path, max) in items {
+    for (path, max, portrait) in items {
         let max = clamp_edge(max);
         // Copies made on an earlier run are only checked: no decode slot taken from the page.
         let (probe_path, probe_cache) = (path.clone(), cache_dir.clone());
-        if matches!(tauri::async_runtime::spawn_blocking(move || is_cached(&probe_path, max, &probe_cache)).await, Ok(true)) {
+        if matches!(tauri::async_runtime::spawn_blocking(move || is_cached_image(&probe_path, max, &probe_cache, portrait)).await, Ok(true)) {
             ready += 1;
             continue;
         }
         let Ok(slot) = decode_slots().acquire_owned().await else { break };
         let cache = cache_dir.clone();
-        let made = tauri::async_runtime::spawn_blocking(move || load_or_make(&path, max, &cache).is_ok()).await;
+        let made = tauri::async_runtime::spawn_blocking(move || load_image(&path, max, &cache, portrait).is_ok()).await;
         drop(slot);
         if matches!(made, Ok(true)) {
             ready += 1;
@@ -554,6 +570,35 @@ pub(crate) async fn download(url: &str) -> Result<(Vec<u8>, Option<String>), Str
     Ok((bytes.into(), kind))
 }
 
+/// The same absent or rate-limited CDN image can be requested by both a tile and
+/// a prefetch. A brief bounded cooldown avoids serial retry storms behind FETCHING;
+/// a successful local file always takes precedence and a later attempt is allowed.
+#[derive(Default)]
+struct RemoteCooldown {
+    until: std::collections::HashMap<String, std::time::Instant>,
+}
+impl RemoteCooldown {
+    const LIMIT: usize = 512;
+    const DELAY: std::time::Duration = std::time::Duration::from_secs(60);
+    fn blocked(&self, key: &str, now: std::time::Instant) -> bool {
+        self.until.get(key).is_some_and(|until| *until > now)
+    }
+    fn record(&mut self, key: String, now: std::time::Instant) {
+        self.until.retain(|_, until| *until > now);
+        if self.until.len() >= Self::LIMIT && !self.until.contains_key(&key) {
+            if let Some(oldest) = self.until.iter().min_by_key(|(_, until)| **until).map(|(key, _)| key.clone()) {
+                self.until.remove(&oldest);
+            }
+        }
+        self.until.insert(key, now + Self::DELAY);
+    }
+}
+
+fn remote_cooldown() -> &'static std::sync::Mutex<RemoteCooldown> {
+    static COOLDOWN: OnceLock<std::sync::Mutex<RemoteCooldown>> = OnceLock::new();
+    COOLDOWN.get_or_init(|| std::sync::Mutex::new(RemoteCooldown::default()))
+}
+
 /// The address's picture on disk, fetched now if it isn't there.
 pub(crate) async fn remote_file(url: &str) -> Result<PathBuf, String> {
     let dir = remote_dir();
@@ -567,7 +612,17 @@ pub(crate) async fn remote_file(url: &str) -> Result<PathBuf, String> {
     if let Some(path) = remote_cached(&dir, url) {
         return Ok(path);
     }
-    let (bytes, kind) = download(url).await?;
+    let key = remote_stem(url);
+    if remote_cooldown().lock().unwrap_or_else(|e| e.into_inner()).blocked(&key, std::time::Instant::now()) {
+        return Err("Artwork temporarily unavailable".into());
+    }
+    let (bytes, kind) = match download(url).await {
+        Ok(downloaded) => downloaded,
+        Err(error) => {
+            remote_cooldown().lock().unwrap_or_else(|e| e.into_inner()).record(key, std::time::Instant::now());
+            return Err(error);
+        }
+    };
     let target = dir.join(remote_name(url, kind.as_deref()));
     let temp_dir = dir.clone();
     let written = tauri::async_runtime::spawn_blocking(move || -> Result<PathBuf, String> {
@@ -688,6 +743,26 @@ mod tests {
     use super::*;
 
     #[test]
+    fn remote_cooldown_is_bounded_and_expires() {
+        let start = std::time::Instant::now();
+        let mut cache = RemoteCooldown::default();
+        for n in 0..600 { cache.record(n.to_string(), start); }
+        assert_eq!(cache.until.len(), RemoteCooldown::LIMIT);
+        assert!(cache.blocked("599", start));
+        assert!(!cache.blocked("599", start + RemoteCooldown::DELAY));
+        cache.record("later".into(), start + RemoteCooldown::DELAY);
+        assert_eq!(cache.until.len(), 1);
+    }
+
+    #[test]
+    fn portrait_targets_never_upscale_or_crop_landscape() {
+        assert_eq!(portrait_dimensions(675, 900, 256), Some((170, 255)));
+        assert_eq!(portrait_dimensions(400, 800, 960), Some((400, 600)));
+        assert_eq!(portrait_dimensions(600, 900, 256), None);
+        assert_eq!(portrait_dimensions(1920, 1080, 256), None);
+    }
+
+    #[test]
     fn store_portraits_use_a_separate_two_by_three_copy() {
         for (width, height) in [(675, 900), (1200, 1600), (400, 800)] {
             let input = image::RgbImage::from_pixel(width, height, image::Rgb([90, 100, 120]));
@@ -695,7 +770,10 @@ mod tests {
             JpegEncoder::new(&mut jpeg).encode_image(&input).unwrap();
             let output = encode_thumbnail(&jpeg, 960, true).unwrap().unwrap();
             let image = image::load_from_memory(&output.bytes).unwrap();
-            assert_eq!((image.width(), image.height()), (600, 900));
+            assert_eq!((image.width(), image.height()), portrait_dimensions(width, height, 960).unwrap());
+            let small = encode_thumbnail(&jpeg, 256, true).unwrap().unwrap();
+            let small = image::load_from_memory(&small.bytes).unwrap();
+            assert_eq!((small.width(), small.height()), (170, 255));
         }
     }
 
@@ -902,9 +980,14 @@ mod tests {
         let source = dir.join("hero.png");
         fs::write(&source, sample(1600, 500, false)).unwrap();
         let cache = dir.join("cache");
-        let items = vec![(source.clone(), 640), (source.clone(), 1280), (dir.join("gone.png"), 640)];
-        assert_eq!(tauri::async_runtime::block_on(prepare(items, cache.clone())), 2);
-        assert_eq!(fs::read_dir(&cache).unwrap().count(), 2);
+        let poster = dir.join("poster.png");
+        fs::write(&poster, sample(675, 900, false)).unwrap();
+        let items = vec![(source.clone(), 640, false), (source.clone(), 1280, false), (poster.clone(), 256, true), (dir.join("gone.png"), 640, false)];
+        assert_eq!(tauri::async_runtime::block_on(prepare(items, cache.clone())), 3);
+        let portrait = cached_image(&poster, 256, &cache, true).unwrap().unwrap();
+        let image = image::load_from_memory(&portrait.bytes).unwrap();
+        assert_eq!((image.width(), image.height()), (170, 255));
+        assert_eq!(fs::read_dir(&cache).unwrap().count(), 3);
         let _ = fs::remove_dir_all(&dir);
     }
 

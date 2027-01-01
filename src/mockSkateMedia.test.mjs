@@ -1,0 +1,20 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { stripTypeScriptTypes } from "node:module";
+test("skate preview uses verified store art and real screenshots, not the broken sample trailer", () => {
+  const mock = readFileSync(new URL("./mock.ts",import.meta.url),"utf8");
+  assert.ok(mock.includes("skatePreviewDetails("));
+  const source = readFileSync(new URL("./mockSkateMedia.ts",import.meta.url),"utf8").replace(/^import.*\n/m, "");
+  const {skatePreviewArt,skatePreviewDetails} = Function(stripTypeScriptTypes(source).replace(/^export /gm,"")+"\nreturn {skatePreviewArt,skatePreviewDetails};")();
+  const pl=skatePreviewDetails("pl-PL");
+  assert.equal(pl.developers[0],"Full Circle");
+  assert.equal(pl.publishers[0],"Electronic Arts");
+  assert.equal(pl.releaseDate,"2025-09-16");
+  assert.equal(pl.screenshots.length,3);
+  assert.equal(pl.trailer,null);
+  assert.equal(pl.videos.length,0);
+  assert.match(pl.description,/deskorol/);
+  assert.match(skatePreviewArt.cover[0],/library_capsule[.]jpg$/);
+  for(const url of [...skatePreviewArt.cover,...skatePreviewArt.hero,...pl.screenshots]) assert.match(url,/^https:\/\/shared[.](?:fastly|akamai)[.]steamstatic[.]com\/store_item_assets\/steam\/apps\/3354750\//);
+});

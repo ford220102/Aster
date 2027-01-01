@@ -111,9 +111,11 @@ pub(crate) fn title(path: &Path) -> Option<String> {
 
 /// Folders that hold a build, or many games, and never name one.
 fn structural_folder(name: &str) -> bool {
+    // Native stores use opaque product folders rather than game titles.
+    if matches!(name.len(), 32 | 64) && name.bytes().all(|b| b.is_ascii_hexdigit()) { return true; }
     matches!(name.to_lowercase().as_str(), "bin" | "binaries" | "win32" | "win64" | "wingdk" | "x86" | "x64" | "engine" | "game" | "games"
         | "client" | "build" | "release" | "retail" | "shipping" | "content" | "data" | "app" | "windows" | "windowsnoeditor"
-        | "steamapps" | "steamlibrary" | "common" | "epic games" | "gog games" | "xbox games" | "xboxgames" | "game library" | "installed games")
+        | "steamapps" | "steamlibrary" | "common" | "epic" | "epic games" | "gog" | "gog games" | "amazon games" | "ubisoft" | "xbox games" | "xboxgames" | "game library" | "installed games")
 }
 
 fn letters(name: &str) -> String {
@@ -446,7 +448,7 @@ fn scan_inner(
                         | "engine" | "game" | "games" | "client" | "build" | "release");
                     if link.is_some() {
                         parts.find(|name| specific(name) && !matches!(name.as_str(), "steamapps" | "steamlibrary" | "common"
-                            | "epic games" | "gog games" | "xbox games" | "game library" | "installed games"))
+                            | "epic" | "epic games" | "gog" | "gog games" | "amazon games" | "ubisoft" | "xbox games" | "game library" | "installed games"))
                     } else {
                         parts.next().filter(specific)
                     }
@@ -635,6 +637,8 @@ mod tests {
         assert_eq!(folder("/games/Racer/Proj/Binaries/Win64/Proj-Win64-Shipping.exe").as_deref(), Some("Racer"));
         assert_eq!(folder("/games/Strategy/Tiny Kingdom/TinyKingdom.exe").as_deref(), Some("Tiny Kingdom"));
         assert_eq!(folder("/games/Alone.exe"), None);
+        assert_eq!(folder("/games/epic/c2568782280f414aa8476c9fba8bfd60/Backpack Hero.exe"), None);
+        assert_eq!(folder("/games/epic/Backpack Hero/Backpack Hero.exe").as_deref(), Some("Backpack Hero"));
         assert!(!auxiliary("ToolsUp", Some("Tools Up")) && !auxiliary("Observer", None) && auxiliary("GameServer", Some("Game")));
     }
 

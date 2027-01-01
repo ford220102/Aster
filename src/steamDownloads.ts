@@ -9,7 +9,15 @@ import type { AccountsStatus } from "./types";
  */
 export type SteamDownloadsStatus = { linked: boolean; sameAccount: boolean; withSignIn: boolean };
 /** "approved": the phone said yes and Aster is opening the Steam session. Only the main sign-in sends it. */
-export type SteamDownloadsQr = { step: "code"; url: string } | { step: "scanned" } | { step: "approved" };
+export type SteamDownloadsQr = { step: "code"; url: string } | { step: "scanned" } | { step: "approved" } | { step: "invalid" };
+
+/** A QR is a real Steam authentication challenge, never a generic link or an arbitrary payload. */
+export function validSteamQr(raw: unknown): raw is string {
+  if (typeof raw !== "string" || raw.length > 512 || !URL.canParse(raw)) return false;
+  const url = new URL(raw);
+  return url.protocol === "https:" && url.hostname === "s.team" && !url.port && !url.username && !url.password
+    && !url.search && !url.hash && /^\/q\/[0-9]+\/[A-Za-z0-9_-]+\/?$/.test(url.pathname);
+}
 
 /** Aster's Steam sign-in by QR: library, playtime and installs without the Steam window in one approval. */
 export const steamQrSignIn = (): Promise<AccountsStatus> => isTauri ? call<AccountsStatus>("steam_qr_sign_in") : mockSteamQr.signIn();

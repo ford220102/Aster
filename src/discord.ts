@@ -5,7 +5,6 @@ import { listen } from "@tauri-apps/api/event";
 import { api, isTauri } from "./api";
 import { patchAster } from "./aster";
 import { t } from "./i18n";
-import { openAsterSettings } from "./settingsRoute";
 import { gamesRunning, toast, useStore } from "./store";
 import type { AccountsStatus, Game } from "./types";
 import { notify, setDiscordNoticeAccount, setNotificationPreference, useNotifications } from "./notifications";
@@ -66,8 +65,9 @@ export function findDiscordApp(games: Game[]): Game | null {
 }
 
 export function openDiscordLogin() {
-  openAsterSettings("accounts", "acc-discord");
-  useStore.setState({ signInAsk: "discord" });
+  // The sign-in action should open the actual official login, not a second settings menu.
+  openDiscordTab();
+  void openDiscordWeb();
 }
 
 export async function openDiscordWeb() {
@@ -81,7 +81,7 @@ export async function openDiscordWeb() {
       return;
     }
   }
-  await openDiscordPage(DISCORD_HOME);
+  await openDiscordPage(DISCORD_LOGIN);
 }
 
 export async function openDiscordPage(page: typeof DISCORD_HOME | typeof DISCORD_LOGIN | typeof DISCORD_DOWNLOAD) {
@@ -100,7 +100,8 @@ export async function openDiscordLink(value: string) {
 export async function finishDiscordSignIn(accounts: AccountsStatus) {
   const previous = useStore.getState().settings;
   const hiddenTabs = previous?.aster?.hiddenTabs;
-  useStore.setState({ accounts });
+  // This command only changes Discord; a delayed reply must not replace newer store sign-ins.
+  useStore.setState(state => ({ accounts: state.accounts ? { ...state.accounts, discordLinked: accounts.discordLinked } : accounts }));
   if (!accounts.discordLinked || !hiddenTabs?.includes("discord")) return;
   const request = patchAster({ hiddenTabs: hiddenTabs.filter((tab) => tab !== "discord") });
   const updated = useStore.getState().settings;

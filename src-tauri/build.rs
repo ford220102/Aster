@@ -25,22 +25,47 @@ fn game_library_32() {
     println!("cargo:rerun-if-changed=in-game/enter_32.c");
     println!("cargo:rerun-if-changed=in-game/direct3d8.c");
     println!("cargo:rerun-if-env-changed=ASTER_CC_32");
+    println!("cargo:rerun-if-env-changed=ASTER_REQUIRE_32BIT");
     let out = std::path::PathBuf::from(std::env::var("OUT_DIR").expect("OUT_DIR"));
     let (dll, exe) = (out.join("aster_in_game_32.dll"), out.join("aster_in_game_32.exe"));
-    let compiler = std::env::var("ASTER_CC_32").unwrap_or_else(|_| "i686-w64-mingw32-clang".into());
+    let configured = std::env::var("ASTER_CC_32").ok();
+    let require_32 = configured.is_some() || std::env::var("ASTER_REQUIRE_32BIT").is_ok_and(|value| value == "1" || value.eq_ignore_ascii_case("true"));
+    let compiler = configured.unwrap_or_else(|| "i686-w64-mingw32-clang".into());
     let build = |to: &std::path::Path, what: &[&str]| {
         let done = std::process::Command::new(&compiler)
             .args(["-std=c11", "-O2", "-DUNICODE", "-D_UNICODE", "-static", "-s", "-Wl,--kill-at", "-Wl,--no-insert-timestamp"])
             .args(what).arg("-o").arg(to).args(["-luser32", "-lkernel32"]).status();
-        // One that is there and fails is a mistake in the source; one that is not there is only another PC.
-        assert!(done.as_ref().is_err() || done.as_ref().is_ok_and(|done| done.success()), "{} failed to build", to.display());
-        done.is_ok()
+        match done {
+            Ok(status) => {
+                assert!(status.success(), "{} failed to build", to.display());
+                assert_eq!(pe_machine(to).expect("32-bit PE header"), 0x014c, "{} is not x86", to.display());
+                true
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound && !require_32 => false,
+            Err(error) => panic!("{} could not be built with {compiler}: {error}", to.display()),
+        }
     };
     if !build(&dll, &["-shared", "in-game/shared.c", "in-game/direct3d11.c", "in-game/direct3d9.c", "in-game/direct3d8.c", "in-game/screen.c"])
         || !build(&exe, &["-municode", "-mwindows", "in-game/enter_32.c"]) {
         println!("cargo:warning={compiler} is not here: Aster is built without its library for 32-bit games");
         for file in [&dll, &exe] { std::fs::write(file, []).expect("game library placeholder"); }
     }
+}
+
+// Reject mislabeled x64/ARM or empty files even when the compiler returned success.
+fn pe_machine(path: &std::path::Path) -> std::io::Result<u16> {
+    use std::io::{Read, Seek, SeekFrom};
+    let invalid = || std::io::Error::new(std::io::ErrorKind::InvalidData, "invalid PE header");
+    let mut file = std::fs::File::open(path)?;
+    let mut dos = [0u8; 64];
+    file.read_exact(&mut dos)?;
+    if &dos[..2] != b"MZ" { return Err(invalid()); }
+    let offset = u32::from_le_bytes(dos[60..64].try_into().unwrap());
+    file.seek(SeekFrom::Start(u64::from(offset)))?;
+    let mut pe = [0u8; 6];
+    file.read_exact(&mut pe)?;
+    if &pe[..4] != b"PE\0\0" { return Err(invalid()); }
+    Ok(u16::from_le_bytes([pe[4], pe[5]]))
 }
 
 /// A library loaded into games (display-lock, in-game), built as its own DLL and embedded in aster.exe,

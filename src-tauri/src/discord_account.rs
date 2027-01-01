@@ -14,7 +14,7 @@ use tauri::{AppHandle, LogicalPosition, LogicalSize, Manager, State, Url, Webvie
 
 use crate::{accounts_snapshot, store::AppState, AccountsStatus};
 
-#[cfg(test)]
+// Start explicit sign-in on Discord's official browser login page.
 const LOGIN_URL: &str = "https://discord.com/login";
 const WORKSPACE_URL: &str = "https://discord.com/channels/@me";
 const WINDOW_LABEL: &str = "discord-login";
@@ -711,11 +711,13 @@ pub(crate) async fn discord_open_login(app: AppHandle, caller: Webview) -> Resul
     let window_label = WINDOW_LABEL;
     if let Some(window) = app.get_webview_window(window_label) {
         let _ = window.unminimize();
+        window.show().map_err(|error| error.to_string())?;
         return window.set_focus().map(|_| None).map_err(|error| error.to_string());
     }
 
-    let page = WORKSPACE_URL;
-    let destination = Url::parse(page).map_err(|error| error.to_string())?;
+    // A cold profile opening /channels/@me can display the native-app handoff instead of login.
+    // Keep the existing isolated profile: Discord redirects authenticated users to the workspace.
+    let destination = Url::parse(LOGIN_URL).map_err(|error| error.to_string())?;
     let mut builder = WebviewWindowBuilder::new(&app, window_label, WebviewUrl::External(destination));
     if let Some(args) = browser_args(&app) {
         builder = builder.additional_browser_args(args);
@@ -737,6 +739,8 @@ pub(crate) async fn discord_open_login(app: AppHandle, caller: Webview) -> Resul
     match result {
         Ok(window) => {
             crate::login_window::track(&window);
+            let _ = window.show();
+            let _ = window.set_focus();
             let handle = app.clone();
             window.on_window_event(move |event| {
                 if matches!(event, tauri::WindowEvent::Destroyed) {
@@ -745,13 +749,18 @@ pub(crate) async fn discord_open_login(app: AppHandle, caller: Webview) -> Resul
                     }
                 }
             });
-            loop {
-                tokio::time::sleep(Duration::from_secs(1)).await;
-                if app.get_webview_window(window_label).is_none() { return Ok(None); }
-                if let Some(accounts) = read_account(&app, &app.state::<AppState>(), false).await? {
-                    if accounts.discord_linked { return Ok(Some(accounts)); }
+            // A provider page that has not finished must not lock the shell forever.
+            let result = tokio::time::timeout(Duration::from_secs(600), async {
+                loop {
+                    tokio::time::sleep(Duration::from_secs(1)).await;
+                    if app.get_webview_window(window_label).is_none() { return Ok(None); }
+                    if let Some(accounts) = read_account(&app, &app.state::<AppState>(), false).await? {
+                        if accounts.discord_linked { return Ok(Some(accounts)); }
+                    }
                 }
-            }
+            }).await.unwrap_or_else(|_| Err("Sign-in was closed before it finished".into()));
+            if let Some(window) = app.get_webview_window(window_label) { let _ = window.close(); }
+            result
         }
         Err(error) => match app.get_webview_window(window_label) {
             Some(window) => window.set_focus().map(|_| None).map_err(|error| error.to_string()),

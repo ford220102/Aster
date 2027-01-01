@@ -6,7 +6,7 @@ import { CancelIcon } from "../components/ShortcutGlyph";
 import { AnimatePresence, MotionConfig, motion, useIsPresent, useReducedMotion, type Variants } from "motion/react";
 import { ShellGuideContext } from "../components/FirstVisitGuide";
 import { useContext, useLayoutEffect, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
-import { Cover } from "../components/Cover";
+import { Cover, coverThumbnail } from "../components/Cover";
 import { backgroundSources, preloadBackground } from "../components/Background";
 import { artEdge, cancelPreloads, prepareThumbnails, Priority } from "../artLoader";
 import { DOWNLOAD, Glyph, MOVE_ICON, SourceIcon, useFaceLabels } from "../components/Glyph";
@@ -262,9 +262,9 @@ export function Home({ active, measureMotion = active }: { active: boolean; meas
     return scheduleWhenGameIdle(4000, () => {
       const shown = games.filter((g) => !g.hidden && isGame(g));
       const square = useStore.getState().settings?.aster?.gameCoverShape === "square";
-      const cover = (g: Game) => ({ path: (square && g.art.squareCover?.length ? g.art.squareCover : g.art.cover)[0], edge: artEdge.cover() });
+      const cover = (g: Game) => coverThumbnail(g, square, artEdge.cover());
       const hero = (g: Game) => ({ path: g.art.hero[0], edge: artEdge.hero() });
-      prepareThumbnails([...list.flatMap((g) => [hero(g), cover(g)]), ...shown.map(cover), ...shown.filter((g) => g.installed).map(hero)]);
+      prepareThumbnails([...list.flatMap((g) => [hero(g), cover(g)]), ...shown.slice(0, 40).map(cover), ...shown.filter((g) => g.installed).slice(0, 8).map(hero)]);
       // …and the Library's first screen, at its tiles' own size, decoded before it is opened.
       warmLibraryCovers();
     });

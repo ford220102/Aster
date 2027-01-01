@@ -1,4 +1,10 @@
 {
+  "Artwork temporarily unavailable": "Gambar sementara tidak tersedia",
+  "Download interrupted": "Unduhan terputus",
+  "Epic sign-in expired": "Sesi masuk Epic kedaluwarsa",
+  "Invalid GOG sign-in state. Request a new code.": "Status masuk GOG tidak valid. Minta kode baru.",
+  "Allow external game installers": "Izinkan penginstal game eksternal",
+  "External game installers are disabled. {store} is required for this game.": "Penginstal game eksternal dinonaktifkan. Game ini memerlukan {store}.",
   "Cooling": "Pendinginan",
   "Lights": "Lampu",
   "Power and keys": "Daya dan tombol",
@@ -5911,5 +5917,11 @@
   "The voice assistant could not start.": "Asisten suara tidak bisa dimulai.",
   "Assistant language": "Bahasa asisten",
   "Download the voice model?": "Unduh model suara?",
-  "You don’t have the voice model for this language yet.": "Kamu belum punya model suara untuk bahasa ini."
+  "You don’t have the voice model for this language yet.": "Kamu belum punya model suara untuk bahasa ini.",
+  "Steam version available": "Versi Steam tersedia",
+  "This Steam edition can install without EA app. An EA account is still required.": "Edisi Steam ini dapat dipasang tanpa EA app. Akun EA tetap diperlukan.",
+  "Add the free Steam edition to your Steam library once, then refresh Aster. An EA account is still required.": "Tambahkan edisi Steam gratis ke pustaka Steam sekali, lalu segarkan Aster. Akun EA tetap diperlukan.",
+  "View Steam edition": "Lihat edisi Steam",
+  "Demo": "Demo",
+  "Preview only: test account, no real sign-in.": "Hanya pratinjau: akun uji, tanpa masuk sungguhan."
 }

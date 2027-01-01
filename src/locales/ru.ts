@@ -2,6 +2,12 @@ import type { Catalog } from "../i18n";
 
 /** Russian, keyed by the English text in the code. */
 export const ru: Catalog = {
+  "Artwork temporarily unavailable": "Изображения временно недоступны",
+  "Download interrupted": "Загрузка прервана",
+  "Epic sign-in expired": "Срок действия входа в Epic истёк",
+  "Invalid GOG sign-in state. Request a new code.": "Недопустимое состояние входа в GOG. Запросите новый код.",
+  "Allow external game installers": "Разрешить внешние установщики игр",
+  "External game installers are disabled. {store} is required for this game.": "Внешние установщики игр отключены. Для этой игры требуется {store}.",
   "Album": "Альбом",
   "App": "Приложение",
   "Black": "Чёрный",
@@ -1089,4 +1095,10 @@ export const ru: Catalog = {
   "OK": "ОК",
   "Show controller shortcuts": "Показать сочетания кнопок контроллера",
   "See again what the controller does everywhere, in games too: the Control Center, the window dashboard, the volume, the mouse and keyboard.": "Напомнит, что контроллер умеет везде, в том числе в играх: Центр управления, Управление окнами, громкость, мышь и клавиатура.",
+  "Steam version available": "Доступна версия Steam",
+  "This Steam edition can install without EA app. An EA account is still required.": "Эту версию Steam можно установить без EA app. По-прежнему требуется учётная запись EA.",
+  "Add the free Steam edition to your Steam library once, then refresh Aster. An EA account is still required.": "Добавьте бесплатную версию в библиотеку Steam один раз, затем обновите Aster. По-прежнему требуется учётная запись EA.",
+  "View Steam edition": "Смотреть версию Steam",
+  "Demo": "Демо",
+  "Preview only: test account, no real sign-in.": "Только предварительный просмотр: тестовая учётная запись, без настоящего входа.",
 };

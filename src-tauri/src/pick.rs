@@ -262,7 +262,7 @@ pub(crate) fn generic_product(name: &str) -> bool {
     matches!(key.as_str(), "unrealengine" | "unrealengine4" | "unrealengine5" | "unrealgame" | "ue4game" | "ue5game" | "ue4" | "ue5"
         | "unity" | "unityplayer" | "bootstrap" | "bootstrappackagedgame" | "launcher" | "gamelauncher" | "game" | "defaultcompany"
         | "application" | "app" | "myapp" | "mygame" | "myproject" | "myproduct" | "productname" | "product" | "setup" | "installer"
-        | "electron" | "nwjs" | "godotengine")
+        | "electron" | "nwjs" | "godotengine" | "epicgames" | "epicgameslauncher" | "goggalaxy" | "ubisoftconnect")
 }
 
 /// Product name from the exe's version resource, e.g. "Dying Light 2 Stay Human".

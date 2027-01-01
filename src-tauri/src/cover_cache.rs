@@ -266,6 +266,12 @@ impl SavedCovers {
         self.portrait = Attempt::default();
     }
 
+    pub(crate) fn retry_failed_portrait(&mut self) {
+        if self.portrait.file.is_none() {
+            self.portrait.retry_at = 0;
+        }
+    }
+
     pub(crate) fn apply(&self, game: &mut Game, dir: &Path, manual_square: bool, manual_portrait: bool,
         manual_logo: bool, manual_hero: bool) {
         if let Some(path) = self.curtain.path(&curtain_identity(game), dir)
@@ -531,10 +537,10 @@ pub(crate) fn schedule(app: AppHandle) {
             let mut work = games.into_iter().filter(|game| !game.is_app() && !game.hidden).filter_map(|game| {
                 let saved = existing.remove(&game.id).unwrap_or_default();
                 let square = game.art.square_cover.is_empty() && saved.square.due(&square_identity(&game), &prepare_dir, time, files.as_ref());
-                // A local game has its own places to look in, even when nothing gave it a cover yet.
+                // Local and account-only store games can lack a cover even after import.
                 let portrait = (game.art.cover.first().is_some_and(|first| first.starts_with("https://"))
                         && game.art.cover.iter().any(|candidate| trusted_portrait(candidate).is_some())
-                        || local_game(&game) && game.art.cover.is_empty())
+                        || (local_game(&game) || store_game(&game)) && game.art.cover.is_empty())
                     && saved.portrait.due(&portrait_identity(&game), &prepare_dir, time, files.as_ref());
                 let automatic = !game.custom_cover && crate::saved_artwork(&user, &crate::artwork_keys(&cache, &game.id, Some(&game)), "cover").is_none();
                 let check_grid = automatic && connected && store_game(&game)
@@ -578,6 +584,13 @@ pub(crate) fn schedule(app: AppHandle) {
                     let mut result = if portrait && local_game(&game) {
                         let key = if grid_paused.load(Ordering::Relaxed) { "" } else { key };
                         fetched_local(http, state, key, &game, Variant::Vertical).await.map_err(|_| ())
+                    } else if portrait && store_game(&game) && game.art.cover.is_empty() {
+                        // The existing title-matched catalog provides a portrait without a separate API key.
+                        // Retain the same trusted HTTPS origins and decoded image size checks as native artwork.
+                        match crate::artwork_providers::batch_urls(http, state, "igdb", "vertical", game.catalog_title()).await {
+                            Ok(urls) => fetch_image(http, &urls, trusted_portrait, format, true).await,
+                            Err(_) => Err(()),
+                        }
                     } else if portrait {
                         fetch_image(http, &game.art.cover, trusted_portrait, format, false).await
                     } else {
@@ -593,6 +606,16 @@ pub(crate) fn schedule(app: AppHandle) {
                         }
                         Ok(local)
                     };
+                    // An existing URL is not proof of a usable cover: newer publisher games
+                    // may have only content-addressed assets and obsolete Steam paths return 404.
+                    if portrait && store_game(&game) && !local_game(&game) && !game.art.cover.is_empty()
+                        && !result.as_ref().is_ok_and(Option::is_some) {
+                        if let Ok(urls) = crate::artwork_providers::batch_urls(http, state, "igdb", "vertical", game.catalog_title()).await {
+                            if let Ok(Some(image)) = fetch_image(http, &urls, trusted_portrait, format, true).await {
+                                result = Ok(Some(image));
+                            }
+                        }
+                    }
                     let mut next = 0;
                     let mut write = portrait;
                     if check_grid {

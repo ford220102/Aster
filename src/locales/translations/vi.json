@@ -1,4 +1,10 @@
 {
+  "Artwork temporarily unavailable": "Hình ảnh tạm thời không khả dụng",
+  "Download interrupted": "Quá trình tải xuống bị gián đoạn",
+  "Epic sign-in expired": "Phiên đăng nhập Epic đã hết hạn",
+  "Invalid GOG sign-in state. Request a new code.": "Trạng thái đăng nhập GOG không hợp lệ. Hãy yêu cầu mã mới.",
+  "Allow external game installers": "Cho phép trình cài đặt trò chơi bên ngoài",
+  "External game installers are disabled. {store} is required for this game.": "Trình cài đặt trò chơi bên ngoài đã bị tắt. Trò chơi này cần {store}.",
   "Cooling": "Làm mát",
   "Lights": "Đèn",
   "Power and keys": "Nguồn và phím",
@@ -5911,5 +5917,11 @@
   "The voice assistant could not start.": "Không thể khởi động trợ lý giọng nói.",
   "Assistant language": "Ngôn ngữ của trợ lý",
   "Download the voice model?": "Tải xuống mô hình giọng nói?",
-  "You don’t have the voice model for this language yet.": "Bạn chưa có mô hình giọng nói cho ngôn ngữ này."
+  "You don’t have the voice model for this language yet.": "Bạn chưa có mô hình giọng nói cho ngôn ngữ này.",
+  "Steam version available": "Có phiên bản Steam",
+  "This Steam edition can install without EA app. An EA account is still required.": "Phiên bản Steam này có thể cài đặt mà không cần EA app. Vẫn cần tài khoản EA.",
+  "Add the free Steam edition to your Steam library once, then refresh Aster. An EA account is still required.": "Thêm phiên bản Steam miễn phí vào thư viện Steam một lần rồi làm mới Aster. Vẫn cần tài khoản EA.",
+  "View Steam edition": "Xem phiên bản Steam",
+  "Demo": "Bản chơi thử",
+  "Preview only: test account, no real sign-in.": "Chỉ xem trước: tài khoản thử nghiệm, không đăng nhập thật."
 }

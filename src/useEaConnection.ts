@@ -2,9 +2,11 @@
 import { useEffect, useRef } from "react";
 import { externalStoreStatus, type ExternalStoreStatus } from "./asterApi";
 
-export function useEaConnection(active: boolean, onStatus: (status: ExternalStoreStatus) => void) {
+export function useEaConnection(active: boolean, onStatus: (status: ExternalStoreStatus) => void, onUnavailable?: () => void) {
   const receive = useRef(onStatus);
   receive.current = onStatus;
+  const unavailable = useRef(onUnavailable);
+  unavailable.current = onUnavailable;
   useEffect(() => {
     if (!active) return;
     let mounted = true;
@@ -16,6 +18,8 @@ export function useEaConnection(active: boolean, onStatus: (status: ExternalStor
         const status = await externalStoreStatus("ea");
         if (mounted) receive.current(status);
       } catch {
+        // Surface a failed check without invalidating the last known account.
+        if (mounted) unavailable.current?.();
         // The next focus or poll retries when the desktop bridge becomes available.
       } finally { pending = false; }
     };

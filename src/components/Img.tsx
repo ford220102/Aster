@@ -144,7 +144,10 @@ export function Img({
   // Reset synchronously when the candidates change, so a stale "loaded" never leaks across.
   const cur = attempt.key === key ? attempt : { key, index: 0, original: false, loaded: false, viewBox: null };
   if (cur !== attempt) setAttempt(cur);
-  const update = (patch: Partial<Attempt>) => setAttempt((a) => (a.key === key ? { ...a, ...patch } : a));
+  const update = (patch: Partial<Attempt>) => setAttempt((a) => (
+    a.key === key && a.index === cur.index && a.original === cur.original && a.again === cur.again
+      && a.failedCrop === cur.failedCrop && !(a.loaded && patch.loaded === false)
+      ? { ...a, ...patch } : a));
 
   const candidate = srcs[cur.index] ?? "";
   // A catalog's logo comes from its copy on disk too (logoSrc): asked from the web, it was also fetched twice, once to trim it.
@@ -191,6 +194,15 @@ export function Img({
   const pending = (visible || warm) && !loaded && isThumbSrc(src) && cur.index < srcs.length;
   useEffect(() => pending ? trackOnscreen() : undefined, [pending, src]);
 
+  // A stalled WebView image can emit neither load nor error. Keep a visible tile title while
+  // waiting, and move on to the next candidate instead of leaving a permanent gray rectangle.
+  const coverImage = className?.split(" ").includes("cover-img") ?? false;
+  useEffect(() => {
+    if (!src || waiting || loaded || (!coverImage && !trim)) return;
+    const timer = setTimeout(fail, isThumbSrc(src) ? 25000 : 10000);
+    return () => clearTimeout(timer);
+  }, [src, waiting, loaded, key, cur.index, cur.original, cur.again, cur.failedCrop, coverImage, trim]); // eslint-disable-line react-hooks/exhaustive-deps
+
   if (waiting) return <span ref={holder} className={className} style={{ display: "block" }} />;
 
   if (cur.index >= srcs.length) {
@@ -204,6 +216,7 @@ export function Img({
   }
 
   return <>
+    {coverImage && !loaded && fallback}
     {showLoading && !loaded && <span className="artwork-loading" aria-hidden="true"><AsterLoader decorative size="1.35rem" delay={220} /></span>}
     {src && <img
       key={`${key}#${cur.index}#${crop ? "crop" : cur.original ? "original" : "scaled"}${cur.again ? "#again" : ""}`}
@@ -228,7 +241,12 @@ export function Img({
         }
         if (trim) {
           // Reveal only once cropped, so the logo doesn't jump in size.
-          logoViewBox(src, image).then((viewBox) => update({ viewBox, loaded: true }));
+          let returned = false;
+          const reveal = (viewBox: string | null) => {
+            if (!returned) { returned = true; update({ viewBox, loaded: true }); }
+          };
+          void logoViewBox(src, image).then(reveal, () => reveal(null));
+          setTimeout(() => reveal(null), 1500);
         } else if (!cur.loaded) {
           // Fade in only once decoded: an <img> marked loaded before its pixels exist starts its fade on nothing.
           // A picture that came already decoded (`warm`) is recorded as loaded too: the decoded copy can be

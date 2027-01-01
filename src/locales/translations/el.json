@@ -1,4 +1,10 @@
 {
+  "Artwork temporarily unavailable": "Το γραφικό υλικό δεν είναι προσωρινά διαθέσιμο",
+  "Download interrupted": "Η λήψη διακόπηκε",
+  "Epic sign-in expired": "Η σύνδεση στο Epic έληξε",
+  "Invalid GOG sign-in state. Request a new code.": "Μη έγκυρη κατάσταση σύνδεσης στο GOG. Ζητήστε νέο κωδικό.",
+  "Allow external game installers": "Να επιτρέπονται εξωτερικά προγράμματα εγκατάστασης παιχνιδιών",
+  "External game installers are disabled. {store} is required for this game.": "Τα εξωτερικά προγράμματα εγκατάστασης παιχνιδιών είναι απενεργοποιημένα. Αυτό το παιχνίδι απαιτεί το {store}.",
   "Cooling": "Ψύξη",
   "Lights": "Φώτα",
   "Power and keys": "Τροφοδοσία και πλήκτρα",
@@ -5925,5 +5931,11 @@
   "The voice assistant could not start.": "Δεν ήταν δυνατή η εκκίνηση του φωνητικού βοηθού.",
   "Assistant language": "Γλώσσα του βοηθού",
   "Download the voice model?": "Λήψη του φωνητικού μοντέλου;",
-  "You don’t have the voice model for this language yet.": "Δεν έχεις ακόμη το φωνητικό μοντέλο για αυτή τη γλώσσα."
+  "You don’t have the voice model for this language yet.": "Δεν έχεις ακόμη το φωνητικό μοντέλο για αυτή τη γλώσσα.",
+  "Steam version available": "Διαθέσιμη έκδοση Steam",
+  "This Steam edition can install without EA app. An EA account is still required.": "Αυτή η έκδοση Steam εγκαθίσταται χωρίς EA app. Εξακολουθεί να απαιτείται λογαριασμός EA.",
+  "Add the free Steam edition to your Steam library once, then refresh Aster. An EA account is still required.": "Προσθέστε μία φορά τη δωρεάν έκδοση στη βιβλιοθήκη Steam και μετά ανανεώστε το Aster. Εξακολουθεί να απαιτείται λογαριασμός EA.",
+  "View Steam edition": "Προβολή έκδοσης Steam",
+  "Demo": "Δοκιμαστική έκδοση",
+  "Preview only: test account, no real sign-in.": "Μόνο προεπισκόπηση: δοκιμαστικός λογαριασμός, χωρίς πραγματική σύνδεση."
 }

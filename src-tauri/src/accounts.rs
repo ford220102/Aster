@@ -14,7 +14,7 @@ use base64::Engine;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use tauri::webview::PageLoadEvent;
-use tauri::{AppHandle, Manager, Url, WebviewUrl, WebviewWindowBuilder, WindowEvent};
+use tauri::{AppHandle, Emitter, Manager, Url, WebviewUrl, WebviewWindowBuilder, WindowEvent};
 use tokio::sync::mpsc;
 
 use crate::library::steam_cdn_art;
@@ -233,15 +233,40 @@ fn ms_error(v: &Value) -> String {
 /// Microsoft's sign-in page in a Aster window, as Playnite does it. The code arrives on the
 /// redirect, which Aster intercepts. (Sign-in by code at microsoft.com/link can't work:
 /// that page is a Microsoft first-party app and can't grant Xbox Live to third parties.)
-pub async fn xbox_sign_in(app: &AppHandle) -> Result<String, String> {
+static XBOX_SIGN_IN: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+static XBOX_PHONE_CANCELED: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+
+fn valid_phone_request(request: &str) -> bool {
+    request.len() == 36 && request.bytes().all(|c| c.is_ascii_hexdigit() || c == b'-')
+}
+
+fn phone_canceled(request: Option<&str>) -> bool {
+    request.is_some_and(|id| XBOX_PHONE_CANCELED.lock().unwrap_or_else(|e| e.into_inner()).iter().any(|entry| entry == id))
+}
+
+#[tauri::command]
+pub fn xbox_cancel_phone_sign_in(request: String) {
+    if !valid_phone_request(&request) { return; }
+    let mut canceled = XBOX_PHONE_CANCELED.lock().unwrap_or_else(|e| e.into_inner());
+    if !canceled.contains(&request) {
+        if canceled.len() >= 64 { canceled.remove(0); }
+        canceled.push(request);
+    }
+}
+
+pub async fn xbox_sign_in(app: &AppHandle, phone_request: Option<&str>) -> Result<String, String> {
+    let _one = XBOX_SIGN_IN.try_lock().map_err(|_| "Microsoft sign-in is already open")?;
+    if phone_request.is_some_and(|request| !valid_phone_request(request)) { return Err("Microsoft sign-in failed".into()); }
+    if phone_canceled(phone_request) { return Err("Sign-in was closed before it finished".into()); }
     if let Some(w) = app.get_webview_window(XBOX_WINDOW) {
         let _ = w.set_focus();
         return Err("Microsoft sign-in is already open".into());
     }
-    match xbox_sign_in_by_code(app).await {
+    match xbox_sign_in_by_code(app, phone_request).await {
         Ok(gamertag) => Ok(gamertag),
         Err(CodeSignIn::Failed(error)) => Err(error),
         // Microsoft gives no code to this sign-in any more: the one of before still signs in.
+        Err(CodeSignIn::Unavailable(why)) if phone_request.is_some() => Err(why),
         Err(CodeSignIn::Unavailable(why)) => {
             crate::log::warn(&format!("xbox sign-in: no code from Microsoft ({why}), the sign-in of before is used"));
             xbox_sign_in_classic(app).await
@@ -263,7 +288,7 @@ fn set_xbox_client(app: &AppHandle, client: u8) {
 
 /// The sign-in Microsoft lists the purchases for: a code asked here, confirmed on Microsoft's page in an
 /// Aster window (the code is already written in it), and the answer awaited meanwhile.
-async fn xbox_sign_in_by_code(app: &AppHandle) -> Result<String, CodeSignIn> {
+async fn xbox_sign_in_by_code(app: &AppHandle, phone_request: Option<&str>) -> Result<String, CodeSignIn> {
     use CodeSignIn::{Failed, Unavailable};
     let http = client();
     let asked = http.post(MS_DEVICE_CODE).form(&[("client_id", XBOX_PURCHASES_CLIENT), ("scope", XBOX_PURCHASES_SCOPE)])
@@ -272,11 +297,25 @@ async fn xbox_sign_in_by_code(app: &AppHandle) -> Result<String, CodeSignIn> {
     let asked: Value = asked.json().await.map_err(|_| Unavailable("unreadable answer".into()))?;
     let text = |key: &str| asked.get(key).and_then(Value::as_str).filter(|value| !value.is_empty()).map(str::to_owned);
     let (Some(user_code), Some(device_code)) = (text("user_code"), text("device_code")) else { return Err(Unavailable("no code in the answer".into())) };
-    let mut interval = asked.get("interval").and_then(Value::as_u64).unwrap_or(5).clamp(2, 30);
-    let expires = asked.get("expires_in").and_then(Value::as_u64).unwrap_or(900).clamp(60, 900);
+    let mut interval = asked.get("interval").and_then(Value::as_u64).unwrap_or(5).max(1);
+    let expires = asked.get("expires_in").and_then(Value::as_u64).unwrap_or(900).clamp(1, 900);
+    let started = std::time::Instant::now();
 
     let mut url = Url::parse(MS_LINK).map_err(|e| Failed(e.to_string()))?;
     url.query_pairs_mut().append_pair("otc", &user_code);
+    // The device_code stays in Rust. Only the short user-facing code and official Microsoft
+    // confirmation page are sent to the local UI when the player chooses phone sign-in.
+    let (tx, mut rx) = mpsc::unbounded_channel::<()>();
+    let _keep_sender = tx.clone();
+    if let Some(request) = phone_request {
+        if phone_canceled(phone_request) { return Err(Failed("Sign-in was closed before it finished".into())); }
+        if user_code.len() > 32 || !user_code.bytes().all(|x| x.is_ascii_alphanumeric() || x == b'-') {
+            return Err(Failed("Microsoft sign-in failed".into()));
+        }
+        app.emit_to("main", "xbox-device-code", serde_json::json!({
+            "request": request, "url": url.as_str(), "userCode": user_code, "expiresIn": expires
+        })).map_err(|e| Failed(e.to_string()))?;
+    } else {
     let mut builder = WebviewWindowBuilder::new(app, XBOX_WINDOW, WebviewUrl::External(url))
         .data_directory(crate::paths::get().main_webview().to_path_buf());
     if let Some(args) = app.config().app.windows.first().and_then(|w| w.additional_browser_args.clone()) {
@@ -296,40 +335,48 @@ async fn xbox_sign_in_by_code(app: &AppHandle) -> Result<String, CodeSignIn> {
                 crate::login_window::apply_scrollbar(&window);
                 let path = p.url().path().to_owned();
                 crate::log::info(&format!("xbox sign-in: showing {}{path}", p.url().host_str().unwrap_or_default()));
-                if path.ends_with("remoteconnect.srf") { let _ = window.eval(&fill); }
+                if p.url().scheme() == "https" && p.url().host_str() == Some("login.live.com") && p.url().port().is_none() && p.url().username().is_empty() && p.url().password().is_none() && path == "/oauth20_remoteconnect.srf" { let _ = window.eval(&fill); }
             }
         })
         .build()
         .map_err(|e| Failed(e.to_string()))?;
     crate::login_window::track(&w);
-    let (tx, mut rx) = mpsc::unbounded_channel::<()>();
     w.on_window_event(move |e| {
         if matches!(e, WindowEvent::Destroyed) {
             crate::log::info("xbox sign-in: window closed");
             let _ = tx.send(());
         }
     });
+    }
 
-    let started = std::time::Instant::now();
     let mut closed = false;
     let answer = loop {
+        // Check before every wait/request as well as after it: an unreachable network otherwise
+        // skips the expiration check via the retry branch and can leave the sign-in open forever.
+        if phone_canceled(phone_request) { break Err("Sign-in was closed before it finished".into()); }
+        let remaining = Duration::from_secs(expires).saturating_sub(started.elapsed());
+        if remaining.is_zero() { break Err("Microsoft sign-in timed out".into()); }
         if !closed {
             tokio::select! {
                 _ = rx.recv() => closed = true,
-                _ = tokio::time::sleep(Duration::from_secs(interval)) => {}
+                _ = tokio::time::sleep(Duration::from_secs(interval).min(remaining)) => {}
             }
         }
+        if phone_canceled(phone_request) { break Err("Sign-in was closed before it finished".into()); }
+        let remaining = Duration::from_secs(expires).saturating_sub(started.elapsed());
+        if remaining.is_zero() { break Err("Microsoft sign-in timed out".into()); }
         let v: Value = match http.post(MS_TOKEN).form(&[("grant_type", "urn:ietf:params:oauth:grant-type:device_code"),
-            ("client_id", XBOX_PURCHASES_CLIENT), ("device_code", device_code.as_str())]).send().await {
+            ("client_id", XBOX_PURCHASES_CLIENT), ("device_code", device_code.as_str())]).timeout(remaining.min(Duration::from_secs(15))).send().await {
             Ok(response) => response.json().await.unwrap_or_default(),
             Err(_) if !closed => continue,
             Err(e) => break Err(format!("Couldn't reach Microsoft: {e}")),
         };
+        if phone_canceled(phone_request) { break Err("Sign-in was closed before it finished".into()); }
         if v.get("access_token").and_then(Value::as_str).is_some() { break Ok(v); }
         match v.get("error").and_then(Value::as_str) {
             Some("authorization_pending") | None if closed => break Err("Sign-in was closed before it finished".into()),
             Some("authorization_pending") | None => {}
-            Some("slow_down") => interval += 5,
+            Some("slow_down") => interval = interval.saturating_add(5),
             Some("expired_token") => break Err("Microsoft sign-in timed out".into()),
             Some(_) => break Err(ms_error(&v)),
         }
@@ -341,6 +388,7 @@ async fn xbox_sign_in_by_code(app: &AppHandle) -> Result<String, CodeSignIn> {
     let refresh = v.get("refresh_token").and_then(Value::as_str).unwrap_or_default().to_string();
     if refresh.is_empty() { return Err(Failed("Microsoft sign-in failed".into())); }
     let session = xbox_live(access).await.map_err(Failed)?;
+    if phone_canceled(phone_request) { return Err(Failed("Sign-in was closed before it finished".into())); }
     save_xbox(app, &refresh, &session, None);
     set_xbox_client(app, 1);
     crate::log::info("xbox: signed in, with the sign-in that lists the purchases");

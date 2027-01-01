@@ -39,7 +39,7 @@ const EPIC_SAVE_FAILED: Failure = Failure::fixed(Code::EpicSaveFailed, "Could no
 const GOG_LINK: Failure = Failure::fixed(Code::GogLinkRequired, "Link your GOG account");
 const REQUEST_LIMIT: usize = 12 * 1024 * 1024;
 
-static FLOWS: OnceLock<Mutex<HashMap<String, Instant>>> = OnceLock::new();
+static FLOWS: OnceLock<Mutex<HashMap<String, (Instant, String)>>> = OnceLock::new();
 static MUTATIONS: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 static LIBRARY_REFRESH: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 static EPIC_SESSION: Mutex<Option<EpicSession>> = Mutex::new(None);
@@ -78,8 +78,15 @@ pub(crate) struct EpicSession {
     expires: Instant,
 }
 
-fn flow() -> &'static Mutex<HashMap<String, Instant>> {
+fn flow() -> &'static Mutex<HashMap<String, (Instant, String)>> {
     FLOWS.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+/// Generates a random OAuth state value for binding a sign-in request to its callback.
+fn generate_state() -> Result<String, String> {
+    let mut bytes = [0u8; 32];
+    getrandom::getrandom(&mut bytes).map_err(|_| "Failed to generate OAuth state".to_string())?;
+    Ok(bytes.iter().map(|b| format!("{b:02x}")).collect())
 }
 
 fn config(provider: &str) -> Option<(&'static str, &'static str)> {
@@ -221,6 +228,77 @@ pub async fn link_gog_galaxy(state: State<'_, AppState>) -> Result<Status, Strin
     Ok(status(&state, "gog"))
 }
 
+/// GOG's own OAuth page can delegate to these first-party identity providers.
+fn gog_social_navigation(url: &Url) -> bool {
+    if url.as_str() == "about:blank" { return true; }
+    if crate::store_web_catalog::Store::Gog.allows(url, true) { return true; }
+    if url.scheme() != "https" || url.port().is_some() || !url.username().is_empty() || url.password().is_some() { return false; }
+    matches!(url.host_str(), Some("steamcommunity.com" | "login.steampowered.com" | "store.steampowered.com"
+        | "help.steampowered.com" | "discord.com" | "www.discord.com" | "login.live.com"
+        | "login.microsoftonline.com" | "account.live.com" | "account.microsoft.com"
+        | "login.xbox.com" | "sisu.xboxlive.com" | "www.xbox.com"))
+}
+
+#[cfg(test)]
+#[test]
+fn gog_social_allows_only_the_expected_provider_origins() {
+    for trusted in ["https://auth.gog.com/auth", "https://steamcommunity.com/openid/login", "https://discord.com/oauth2/authorize",
+        "https://login.live.com/oauth20_authorize.srf", "https://login.microsoftonline.com/consumers/oauth2/v2.0/authorize"] {
+        assert!(gog_social_navigation(&Url::parse(trusted).unwrap()));
+    }
+    for denied in ["https://accounts.google.com/o/oauth2/v2/auth", "https://steamcommunity.com.invalid/openid/login",
+        "https://person@discord.com/oauth2/authorize", "http://login.live.com/", "file:///C:/Windows"] {
+        assert!(!gog_social_navigation(&Url::parse(denied).unwrap()));
+    }
+}
+
+fn gog_login_navigation(url: &Url, expected_state: &str, send: &tokio::sync::mpsc::Sender<Result<String, &'static str>>) -> bool {
+    // Google explicitly requires a system browser for this OAuth flow.
+    if url.scheme() == "https" && url.host_str() == Some("accounts.google.com") {
+        let _ = send.try_send(Err("Sign in in your browser"));
+        return false;
+    }
+    if !gog_social_navigation(url) { return false; }
+    if url.host_str() == Some("embed.gog.com") && url.path() == "/on_login_success" {
+        let result = gog_callback_code(url.as_str(), expected_state).ok_or("Sign-in was closed before it finished");
+        let _ = send.try_send(result);
+        return false;
+    }
+    true
+}
+
+fn gog_popup_unavailable(send: &tokio::sync::mpsc::Sender<Result<String, &'static str>>) {
+    let _ = send.try_send(Err("Sign in in your browser"));
+}
+
+/// The controlled child cannot host another window. Keep the provider allowlist and
+/// exact callback checks, and tell the player when a trusted nested request needs a browser.
+fn gog_nested_popup(url: &Url, expected_state: &str, send: &tokio::sync::mpsc::Sender<Result<String, &'static str>>) {
+    if gog_login_navigation(url, expected_state, send) {
+        gog_popup_unavailable(send);
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn gog_nested_social_popup_reports_retry_without_weakening_callback_validation() {
+    let state = "synthetic-state";
+    for url in ["about:blank", "https://steamcommunity.com/openid/login", "https://discord.com/oauth2/authorize", "https://login.live.com/oauth20_authorize.srf", "https://accounts.google.com/o/oauth2/v2/auth"] {
+        let (send, mut receive) = tokio::sync::mpsc::channel(1);
+        gog_nested_popup(&Url::parse(url).unwrap(), state, &send);
+        assert_eq!(receive.try_recv().unwrap(), Err("Sign in in your browser"));
+    }
+    let (send, mut receive) = tokio::sync::mpsc::channel(1);
+    gog_nested_popup(&Url::parse("https://discord.com.invalid/oauth2/authorize").unwrap(), state, &send);
+    assert!(matches!(receive.try_recv(), Err(tokio::sync::mpsc::error::TryRecvError::Empty)));
+    let valid = "https://embed.gog.com/on_login_success?code=synthetic-code&state=synthetic-state";
+    gog_nested_popup(&Url::parse(valid).unwrap(), state, &send);
+    assert_eq!(receive.try_recv().unwrap(), Ok("synthetic-code".to_owned()));
+    let invalid = "https://embed.gog.com/on_login_success?code=synthetic-code&state=wrong";
+    gog_nested_popup(&Url::parse(invalid).unwrap(), state, &send);
+    assert_eq!(receive.try_recv().unwrap(), Err("Sign-in was closed before it finished"));
+}
+
 async fn link_gog_account(app: &AppHandle, state: &AppState) -> Result<Status, String> {
     use tauri::{Manager, WebviewUrl, WebviewWindowBuilder};
     static LOGIN: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
@@ -230,23 +308,46 @@ async fn link_gog_account(app: &AppHandle, state: &AppState) -> Result<Status, S
     // installs); any other connection stays as it is.
     if current.connected && !current.galaxy_linked { return Ok(current); }
     let (id, private) = config("gog").ok_or("Account linking unavailable")?;
+    let oauth_state = generate_state()?;
     let mut login = Url::parse("https://auth.gog.com/auth").unwrap();
     login.query_pairs_mut().append_pair("client_id", id).append_pair("redirect_uri", GOG_CALLBACK)
-        .append_pair("response_type", "code").append_pair("layout", "client2");
+        .append_pair("response_type", "code").append_pair("layout", "client2")
+        .append_pair("state", &oauth_state);
     let label = "gog-authorization";
     let (send, mut receive) = tokio::sync::mpsc::channel(1);
+    let popup_app = app.clone();
+    let popup_state = oauth_state.clone();
+    let popup_send = send.clone();
     let builder = WebviewWindowBuilder::new(app, label, WebviewUrl::External(login))
         .incognito(true).title("GOG · Aster").data_directory(crate::paths::get().main_webview().to_path_buf())
-        .on_new_window(|_, _| tauri::webview::NewWindowResponse::Deny)
-        .on_navigation(move |url| {
-            if !crate::store_web_catalog::Store::Gog.allows(url, true) { return false; }
-            if url.host_str() == Some("embed.gog.com") && url.path() == "/on_login_success" {
-                let result = code(url.as_str(), "gog").ok_or("Sign-in was closed before it finished");
-                let _ = send.try_send(result);
-                return false;
+        .on_new_window(move |url, features| {
+            use tauri::webview::NewWindowResponse;
+            // Keep a single controlled OAuth child, preserving window.opener for GOG's
+            // provider callback. Unknown destinations and nested pop-ups are denied.
+            if !gog_login_navigation(&url, &popup_state, &popup_send) { return NewWindowResponse::Deny; }
+            if let Some(window) = popup_app.get_webview_window("gog-social-signin") {
+                if window.set_focus().is_err() { gog_popup_unavailable(&popup_send); }
+                return NewWindowResponse::Deny;
             }
-            true
-        });
+            let expected = popup_state.clone();
+            let complete = popup_send.clone();
+            let nested_state = popup_state.clone();
+            let nested_complete = popup_send.clone();
+            let builder = WebviewWindowBuilder::new(&popup_app, "gog-social-signin",
+                WebviewUrl::External("about:blank".parse().unwrap()))
+                .window_features(features).incognito(true).title("GOG - Aster")
+                .data_directory(crate::paths::get().main_webview().to_path_buf())
+                .on_navigation(move |url| gog_login_navigation(url, &expected, &complete))
+                .on_new_window(move |url, _| {
+                    gog_nested_popup(&url, &nested_state, &nested_complete);
+                    NewWindowResponse::Deny
+                });
+            match crate::login_window::configure(&popup_app, builder).build() {
+                Ok(window) => { crate::login_window::track(&window); NewWindowResponse::Create { window } }
+                Err(_) => { gog_popup_unavailable(&popup_send); NewWindowResponse::Deny },
+            }
+        })
+        .on_navigation(move |url| gog_login_navigation(url, &oauth_state, &send));
     let window = crate::login_window::configure(app, builder).build().map_err(|_| "Account linking unavailable")?;
     crate::login_window::track(&window);
     let result = tokio::time::timeout(Duration::from_secs(600), async {
@@ -259,6 +360,7 @@ async fn link_gog_account(app: &AppHandle, state: &AppState) -> Result<Status, S
             }
         }
     }).await.unwrap_or(Err("Sign-in was closed before it finished"));
+    if let Some(popup) = app.get_webview_window("gog-social-signin") { let _ = popup.close(); }
     let _ = window.close();
     let input = result?;
     let _guard = MUTATIONS.lock().await;
@@ -355,6 +457,7 @@ pub async fn ubisoft_sign_out(state: State<'_, AppState>) -> Result<Status, Stri
 #[tauri::command]
 pub fn external_store_begin(provider: String) -> Result<Link, String> {
     let (id, _) = config(&provider).ok_or("Account linking unavailable")?;
+    let state = if provider == "gog" { generate_state()? } else { String::new() };
     let url = if provider == "epic" {
         let mut callback = Url::parse("https://www.epicgames.com/id/api/redirect").unwrap();
         callback.query_pairs_mut().append_pair("clientId", id).append_pair("responseType", "code");
@@ -364,10 +467,11 @@ pub fn external_store_begin(provider: String) -> Result<Link, String> {
     } else {
         let mut login = Url::parse("https://auth.gog.com/auth").unwrap();
         login.query_pairs_mut().append_pair("client_id", id).append_pair("redirect_uri", GOG_CALLBACK)
-            .append_pair("response_type", "code").append_pair("layout", "client2");
+            .append_pair("response_type", "code").append_pair("layout", "client2")
+            .append_pair("state", &state);
         login
     };
-    flow().lock().unwrap().insert(provider, Instant::now() + Duration::from_secs(300));
+    flow().lock().unwrap().insert(provider, (Instant::now() + Duration::from_secs(300), state));
     Ok(Link { url: url.into(), requires_code: true })
 }
 
@@ -381,18 +485,30 @@ fn code(raw: &str, provider: &str) -> Option<String> {
         if url.host_str()? != expected.0 || url.path() != expected.1 || !url.username().is_empty() || url.password().is_some() {
             return None;
         }
-        if provider == "gog" && (url.port().is_some() || url.fragment().is_some() || raw.chars().any(char::is_control)) {
+        if url.port().is_some() || url.fragment().is_some() || raw.chars().any(char::is_control) {
             return None;
         }
         let mut codes = url.query_pairs().filter(|(name, _)| name == "code");
         let value = codes.next()?.1.into_owned();
-        if provider == "gog" && codes.next().is_some() { return None; }
+        if codes.next().is_some() { return None; }
         value
     } else {
         raw.to_owned()
     };
     (!value.is_empty() && value.len() <= 4096 &&
         value.bytes().all(|ch| ch.is_ascii_alphanumeric() || b"._~-".contains(&ch))).then_some(value)
+}
+
+/// Both GOG authorization paths require the exact callback and exactly one matching state.
+fn gog_callback_code(raw: &str, expected_state: &str) -> Option<String> {
+    let raw = raw.trim();
+    if expected_state.is_empty() || !raw.starts_with("https://") { return None; }
+    let input = code(raw, "gog")?;
+    let url = Url::parse(raw).ok()?;
+    let mut states = url.query_pairs().filter(|(name, _)| name == "state");
+    let state = states.next()?.1;
+    if state.as_ref() != expected_state || states.next().is_some() { return None; }
+    Some(input)
 }
 
 pub(crate) fn entry(provider: &str, id: String, title: &str, cover: Option<&str>) -> Option<Game> {
@@ -497,8 +613,12 @@ pub async fn external_store_finish(state: State<'_, AppState>, provider: String,
     let invalid = if provider == "gog" { "Paste the full address copied after signing in to GOG." } else { "Enter the code from the sign-in page." };
     let input = self::code(&code, &provider).ok_or(invalid)?;
     let _guard = MUTATIONS.lock().await;
-    let deadline = flow().lock().unwrap().remove(&provider).ok_or("Request a new code")?;
+    let (deadline, expected_state) = flow().lock().unwrap().remove(&provider).ok_or("Request a new code")?;
     if Instant::now() >= deadline { return Err("Request a new code".into()); }
+    // A code without its matching state must never authenticate a GOG account.
+    let input = if provider == "gog" {
+        gog_callback_code(&code, &expected_state).ok_or("Invalid GOG sign-in state. Request a new code.")?
+    } else { input };
     store_authorized(&state, provider, input, id, private).await
 }
 
@@ -1419,6 +1539,32 @@ mod tests {
             assert!(code(invalid, "gog").is_none());
         }
     }
+    #[test]
+    fn gog_oauth_state_requires_one_matching_state_in_a_valid_full_callback() {
+        let expected = "0123456789abcdef";
+        let good = "https://embed.gog.com/on_login_success?origin=client&code=synthetic-code&state=0123456789abcdef";
+        assert_eq!(gog_callback_code(good, expected).as_deref(), Some("synthetic-code"));
+        assert_eq!(gog_callback_code(&format!("  {good}  "), expected).as_deref(), Some("synthetic-code"));
+        for invalid in [
+            "synthetic-code",
+            " https://embed.gog.com/on_login_success?code=synthetic-code",
+            "https://embed.gog.com/on_login_success?code=synthetic-code&state=wrong",
+            "https://embed.gog.com/on_login_success?code=synthetic-code&state=0123456789abcdef&state=0123456789abcdef",
+            "https://embed.gog.com.evil.invalid/on_login_success?code=synthetic-code&state=0123456789abcdef",
+            "https://embed.gog.com/on_login_success?code=one&code=two&state=0123456789abcdef",
+        ] { assert!(gog_callback_code(invalid, expected).is_none()); }
+        assert!(gog_callback_code(good, "").is_none());
+    }
+
+    #[test]
+    fn oauth_state_uses_32_random_bytes_encoded_as_lowercase_hex() {
+        let first = generate_state().unwrap();
+        let second = generate_state().unwrap();
+        assert_eq!(first.len(), 64);
+        assert!(first.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)));
+        assert_ne!(first, second);
+    }
+
     use serde_json::json;
 
     #[test]

@@ -2,6 +2,12 @@
 import type { Catalog } from "../i18n";
 
 export const it: Catalog = {
+  "Artwork temporarily unavailable": "Immagini temporaneamente non disponibili",
+  "Download interrupted": "Download interrotto",
+  "Epic sign-in expired": "L’accesso a Epic è scaduto",
+  "Invalid GOG sign-in state. Request a new code.": "Stato di accesso GOG non valido. Richiedi un nuovo codice.",
+  "Allow external game installers": "Consenti programmi di installazione esterni per i giochi",
+  "External game installers are disabled. {store} is required for this game.": "I programmi di installazione esterni per i giochi sono disattivati. Questo gioco richiede {store}.",
   "Black": "Nero",
   "Download error": "Errore di download",
   "Screenshot": "Screenshot",
@@ -1039,4 +1045,10 @@ export const it: Catalog = {
   "OK": "OK",
   "Show controller shortcuts": "Mostra le scorciatoie del controller",
   "See again what the controller does everywhere, in games too: the Control Center, the window dashboard, the volume, the mouse and keyboard.": "Rivedi cosa fa il controller ovunque, anche dentro i giochi: Centro di controllo, Gestione finestre, volume, mouse e tastiera.",
+  "Steam version available": "Versione Steam disponibile",
+  "This Steam edition can install without EA app. An EA account is still required.": "Questa versione Steam si può installare senza EA app. È comunque necessario un account EA.",
+  "Add the free Steam edition to your Steam library once, then refresh Aster. An EA account is still required.": "Aggiungi una volta la versione Steam gratuita alla libreria Steam, poi aggiorna Aster. È comunque necessario un account EA.",
+  "View Steam edition": "Vedi la versione Steam",
+  "Demo": "Demo",
+  "Preview only: test account, no real sign-in.": "Solo anteprima: account di prova, senza accesso reale.",
 };

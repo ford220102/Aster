@@ -1,4 +1,5 @@
 import firstRun from "./firstRun.json";
+import { skatePreviewArt, skatePreviewDetails } from "./mockSkateMedia";
 // Stand-in backend for developing the UI in a regular browser.
 import type { Api, ConnectedController, GameEvent, NearbyDevice } from "./api";
 import type { GameAssociation } from "./asterApi";
@@ -104,6 +105,18 @@ games.push({
   playtimeMinutes: 420, lastPlayed: Math.floor(now - 0.05 * DAY), addedAt: now - 2 * DAY, favorite: false, hidden: false,
   sizeBytes: 8 * 1024 ** 3, installed: true, achievements: null, releaseDate: "2020-06-18",
 });
+// Only the opt-in development preview has the two synthetic skate. entitlements.
+// This exercises the real choice of a separately licensed Steam edition, never an EA download.
+if (import.meta.env.DEV && typeof location !== "undefined" && new URLSearchParams(location.search).get("mockStores") === "1") {
+  const sample = games.find(game => game.source === "ea");
+  if (sample) {
+    const skate = { ...sample, name: "skate.", art: skatePreviewArt, steamAppId: 3354750, installed: false,
+      managedInstall: undefined, installDir: null, sizeBytes: 40 * 1024 ** 3, achievements: null,
+      playtimeMinutes: 0, lastPlayed: null, releaseDate: "2025-09-16" };
+    games.push({ ...skate, source: "ea", id: "ea:Origin.OFR.50.0005734", sourceId: "Origin.OFR.50.0005734" },
+      { ...skate, source: "steam", id: "steam:3354750", sourceId: "3354750" });
+  }
+}
 // Personal tags (Properties › Tag), one long enough to slide along its balloon.
 const mockTags: Record<string, string> = {
   "Cyberpunk 2077": "Phantom Liberty",
@@ -424,6 +437,10 @@ export const mockApi: Api = {
       };
     }
     const g = games.find((x) => x.id === id) ?? catalog.find((x) => x.id === id) ?? storeList.find((x) => x.id === id) ?? xboxList().find((x) => x.id === id);
+    if (import.meta.env.DEV && g?.steamAppId === 3354750 && new URLSearchParams(location.search).get("mockStores") === "1") {
+      await wait(100);
+      return skatePreviewDetails(settings.language || navigator.language);
+    }
     if (g && g.source === "custom" && g.kind !== "app" && g.steamAppId) {
       // A game added from the PC: each field from the first catalog that has it (local_metadata.rs).
       await wait(250);
@@ -586,16 +603,24 @@ export const mockApi: Api = {
   async installProgramFolder() { return null; },
   async storeInstallOptions(id, language) {
     await wait(350);
-    const own = games.find((g) => g.id === id && g.managedInstall && !g.installed);
+    const own = games.find((g) => g.id === id && (g.managedInstall || g.source === "steam") && !g.installed);
     if (!own) throw "Game not found — refresh the library";
     const signedOut = new URLSearchParams(location.search).get("mockSignedOut")?.split(",") ?? [];
-    if (signedOut.includes(own.source)) throw `Sign in to ${own.source === "epic" ? "Epic Games" : own.source === "gog" ? "GOG" : "Amazon Games"} in Settings → Library → Accounts to install this game`;
+    if (signedOut.includes(own.source)) throw `Sign in to ${own.source === "steam" ? "Steam" : own.source === "epic" ? "Epic Games" : own.source === "gog" ? "GOG" : "Amazon Games"} in Settings → Library → Accounts to install this game`;
     const base = language.split("-")[0];
     // The last folder used (Settings), as the real dialog suggests it; ?mockLowSpace: a full drive.
     const where = settings.aster?.installFolder ?? "C:\\Users\\Player\\AppData\\Local\\Aster\\Games";
     const params = new URLSearchParams(location.search);
     const room = params.has("mockLowSpace") ? 3 * 1024 ** 3 : 412 * 1024 ** 3;
     const partialBytes = params.get("mockInterrupted") === id ? 2.3 * 1024 ** 3 : null;
+    if (own.source === "steam") {
+      const steamLibraries = [
+        { location: "D:\\SteamLibrary", freeBytes: room, isDefault: true },
+        { location: "C:\\Program Files (x86)\\Steam", freeBytes: room, isDefault: false },
+      ];
+      return { location: steamLibraries[0].location, freeBytes: room, steamLibraries,
+        languages: [], language: null, downloadsLanguage: false, sizeBytes: own.sizeBytes, partialBytes };
+    }
     if (own.source === "gog") {
       const languages = ["de-DE", "en-US", "es-ES", "fr-FR", "it-IT", "pl-PL", "ru-RU", "zh-Hans"];
       return { location: where, freeBytes: room, languages, partialBytes,
@@ -640,11 +665,11 @@ export const mockApi: Api = {
       downloaded: 9 * 1024 ** 3, total: 18 * 1024 ** 3 });
   },
   async installGame(id, _chosen, options) {
-    const own = games.find((g) => g.id === id && g.managedInstall && !g.installed);
+    const own = games.find((g) => g.id === id && (g.managedInstall || g.source === "steam") && !g.installed);
     if (own) {
       // ?mockSignedOut=epic (or gog, amazon): the store account isn't signed in to Aster.
       const signedOut = new URLSearchParams(location.search).get("mockSignedOut")?.split(",") ?? [];
-      if (signedOut.includes(own.source)) throw `Sign in to ${own.source === "epic" ? "Epic Games" : own.source === "gog" ? "GOG" : "Amazon Games"} in Settings → Library → Accounts to install this game`;
+      if (signedOut.includes(own.source)) throw `Sign in to ${own.source === "steam" ? "Steam" : own.source === "epic" ? "Epic Games" : own.source === "gog" ? "GOG" : "Amazon Games"} in Settings → Library → Accounts to install this game`;
       (window as unknown as { __asterInstallChoice?: unknown }).__asterInstallChoice = options;
       installing.add(id);
       let percent = 0;
@@ -657,7 +682,8 @@ export const mockApi: Api = {
         if (percent < 100) return emit("install-progress", { id, state: "downloading", percent, ...bytes() });
         clearInterval(tick);
         installing.delete(id);
-        games = games.map((g) => g.id === id ? { ...g, installed: true } : g);
+        games = games.map((g) => g.id === id ? { ...g, installed: true,
+          ...(g.source === "steam" && options?.location ? { installDir: options.location + "\\steamapps\\common\\" + g.name } : {}) } : g);
         emit("install-progress", { id, state: "installing", percent: 100, downloaded: 0, total: 0 });
         setTimeout(() => emit("install-progress", { id, state: "done", percent: 100, downloaded: 0, total: 0 }), 500);
       }, 700);
@@ -690,7 +716,7 @@ export const mockApi: Api = {
   async installs() {
     // ?mockInterrupted=<id>: a download of Aster's own that a crash interrupted, shown as paused.
     const id = new URLSearchParams(location.search).get("mockInterrupted");
-    const own = id ? games.find((g) => g.id === id && g.managedInstall && !g.installed) : undefined;
+    const own = id ? games.find((g) => g.id === id && (g.managedInstall || g.source === "steam") && !g.installed) : undefined;
     return own ? [{ id: own.id, state: "paused" as const, percent: 41, downloaded: 2.3 * 1024 ** 3, total: 5.6 * 1024 ** 3 }] : [];
   },
   async installsUnderWay() {

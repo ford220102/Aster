@@ -1,4 +1,10 @@
 {
+  "Artwork temporarily unavailable": "Kuvamateriaali ei ole tilapäisesti saatavilla",
+  "Download interrupted": "Lataus keskeytyi",
+  "Epic sign-in expired": "Epic-kirjautuminen vanhentui",
+  "Invalid GOG sign-in state. Request a new code.": "Virheellinen GOG-kirjautumisen tila. Pyydä uusi koodi.",
+  "Allow external game installers": "Salli ulkoiset pelien asennusohjelmat",
+  "External game installers are disabled. {store} is required for this game.": "Ulkoiset pelien asennusohjelmat on poistettu käytöstä. Tämä peli vaatii ohjelman {store}.",
   "Cooling": "Jäähdytys",
   "Lights": "Valot",
   "Power and keys": "Virta ja näppäimet",
@@ -5925,5 +5931,11 @@
   "The voice assistant could not start.": "Ääniavustajaa ei voitu käynnistää.",
   "Assistant language": "Avustajan kieli",
   "Download the voice model?": "Ladataanko puhemalli?",
-  "You don’t have the voice model for this language yet.": "Sinulla ei ole vielä tämän kielen puhemallia."
+  "You don’t have the voice model for this language yet.": "Sinulla ei ole vielä tämän kielen puhemallia.",
+  "Steam version available": "Steam-versio saatavilla",
+  "This Steam edition can install without EA app. An EA account is still required.": "Tämän Steam-version voi asentaa ilman EA app -sovellusta. EA-tili tarvitaan silti.",
+  "Add the free Steam edition to your Steam library once, then refresh Aster. An EA account is still required.": "Lisää ilmainen Steam-versio kerran Steam-kirjastoosi ja päivitä sitten Aster. EA-tili tarvitaan silti.",
+  "View Steam edition": "Näytä Steam-versio",
+  "Demo": "Demo",
+  "Preview only: test account, no real sign-in.": "Vain esikatselu: testitili, ei oikeaa kirjautumista."
 }

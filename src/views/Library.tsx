@@ -7,7 +7,7 @@ import { FirstVisitGuide, useFirstVisit, type GuideStep } from "../components/Fi
 import { matchesRule } from "../aster";
 import type { CustomTab } from "../types";
 import { SectionRibbon } from "../components/SectionRibbon";
-import { Cover, coverPath, coverPreloadSrc } from "../components/Cover";
+import { Cover, coverThumbnail, coverPreloadSrc } from "../components/Cover";
 import { artEdge, cancelPreloads, measuredTileEdge, preloadCapacity, preloadImages, prepareThumbnails, Priority } from "../artLoader";
 import { gameBusy, scheduleWhenGameIdle, waitForGameIdle } from "../gameIdle";
 import { GlyphText, SourceIcon } from "../components/Glyph";
@@ -26,6 +26,7 @@ import { useJustifiedRows, useLibraryRows } from "./libraryRows";
 import { consoleAspect, hasLandscapeBoxes, hasWideBoxes, PORTRAIT_ASPECT, useEmulationCoverAspects } from "../emulationCovers";
 import { uniqueGames } from "./Browse";
 import { GamePassMark } from "../components/GamePassMark";
+import { xboxPassCollectionIds } from "../gamePassPartners";
 import { EmulationConsoleMark, emulationConsoleName, emulationConsoleOrder, hasExtendedConsoleLogo } from "../components/EmulationConsoleMark";
 import { LibraryViewPanel } from "../components/LibraryViewPanel";
 import { applyLibraryView, libraryView, libraryViewChanges, libraryViewOptions, migrateLibraryViews, useLibraryViews, useSagaReleaseDates, type LibraryView, type LibraryViewOptions } from "./libraryView";
@@ -80,7 +81,7 @@ export function warmLibraryCovers() {
     && !(game.source === "custom" && (game.sourceId.startsWith("emu-") || !!game.emulationPlatform)));
   const options = libraryViewOptions("installed", installed, false);
   const first = applyLibraryView(installed, libraryView(options, settings?.aster?.libraryViews?.installed), options).slice(0, warmTiles);
-  prepareThumbnails(first.map((game) => ({ path: coverPath(game, square) ?? "", edge })), "library-first");
+  prepareThumbnails(first.map((game) => coverThumbnail(game, square, edge)), "library-first");
   preloadImages(first.map((game) => coverPreloadSrc(game, square, edge)), Priority.preload, libraryPreloads);
 }
 /** Seven columns by the nine rows a 16:9 screen mounts (useLibraryRows: the rows in view and two either side). */
@@ -170,8 +171,8 @@ export function Library({ active, custom, emulation = false }: { active: boolean
     // their own, right after it, while they say they subscribe: installed first, then the PC catalog.
     const pass = gamePass ? uniqueGames(gamePassGames(visible, catalog)).filter((g) => !g.hidden && isPassTitle(g)) : [];
     // Without Game Pass, what the Store says came only through it (or left the account) isn't the player's.
-    const passIds = new Set(gamePass ? pass.map((g) => g.id)
-      : visible.filter((g) => g.source === "xbox" && (xboxOwned[g.id] === "pass" || xboxOwned[g.id] === "none")).map((g) => g.id));
+    const passIds = gamePass ? xboxPassCollectionIds(pass)
+      : new Set(visible.filter((g) => g.source === "xbox" && (xboxOwned[g.id] === "pass" || xboxOwned[g.id] === "none")).map((g) => g.id));
     if (gamePass) stores.add("xbox");
     if (stores.size > 1 || pass.length)
       for (const s of Object.keys(SOURCE_NAME) as Source[]) {
@@ -313,13 +314,13 @@ export function Library({ active, custom, emulation = false }: { active: boolean
     }, { timeout: 120 });
     return () => cancelIdleCallback(task);
   }, [active, cols, start, end, tiles, dir, square, tileEdge]);
-  // The scaled copies of every cover at this size, made in the background (this collection's first):
-  // a row scrolled to for the first time is then a file read, not a picture to decode and scale.
+  // Prepare only the current window and nearby rows, not hundreds of arbitrary
+  // catalog entries on every store switch. The decode queue handles farther preloads.
   useEffect(() => {
-    if (!active || !tileEdge) return;
-    return scheduleWhenGameIdle(600, () => prepareThumbnails([...filter.games, ...visible]
-      .map((entry) => ({ path: coverPath(entry, square) ?? "", edge: tileEdge })), emulation ? "emulation" : "library"));
-  }, [active, tileEdge, filter.games, visible, square]);
+    if (!active || !tileEdge || !cols) return;
+    return scheduleWhenGameIdle(600, () => prepareThumbnails(tiles.slice(Math.max(0, start - cols), end + cols * 2)
+      .flatMap(tile => tile.kind === "game" ? [coverThumbnail(tile.game, square, tileEdge)] : []), emulation ? "emulation" : "library"));
+  }, [active, tileEdge, tiles, start, end, cols, emulation, square]);
 
   const scrollToEdge = (bottom: boolean) => {
     const box = scroller.current;
