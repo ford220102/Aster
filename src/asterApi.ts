@@ -1,7 +1,7 @@
 import { convertFileSrc } from "@tauri-apps/api/core";
 import { api, isTauri } from "./api";
 import { mockGameFolders, previewAssociations } from "./mock";
-import { createMockExternalStores, shouldPreviewStoreAccounts } from "./mockExternalStores";
+import { createMockExternalStores, previewLinkedStores, shouldPreviewStoreAccounts } from "./mockExternalStores";
 import { steamLanguage } from "./i18n";
 import type { Art, ArtChoices, ArtKind, Game } from "./types";
 import { folderPreview, previewFolderRequest } from "./folderPreview";
@@ -404,7 +404,7 @@ export const cloudSavesAvailable = (id: string) => isTauri
 export const syncCloudSaves = (id: string) => invoke<CloudSaveOutcome>("sync_cloud_saves", { id });
 
 export const externalStorePreview = import.meta.env.DEV && shouldPreviewStoreAccounts(true, isTauri, typeof location === "undefined" ? "" : location.search);
-const mockStores = externalStorePreview ? createMockExternalStores(() => api.getLibrary(false)) : undefined;
+const mockStores = externalStorePreview ? createMockExternalStores(() => api.getLibrary(false), previewLinkedStores) : undefined;
 export const linkStoreCatalog = (provider: ExternalStore, fromPlaynite = false) => mockStores ? mockStores.link(provider) : invoke<ExternalStoreStatus>("link_store_catalog", { provider, fromPlaynite });
 export type ExternalStoreStatus = { galaxyAvailable?: boolean; galaxyLinked?: boolean; available: boolean; connected: boolean; games: number;
   /** Ubisoft only: the account signed in to Aster for its own installs. */

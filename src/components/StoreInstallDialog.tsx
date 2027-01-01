@@ -4,6 +4,8 @@ import { AnimatePresence, motion, useIsPresent, useReducedMotion } from "motion/
 import { activityOrigin, type ActivityOrigin } from "../activityFlights";
 import { useEffect, useId, useRef, useState } from "react";
 import { api } from "../api";
+import { externalStorePreview } from "../asterApi";
+import { previewInstallNotice } from "../mockPreviewMedia";
 import { errorText, locale, t } from "../i18n";
 import { Layer, useInput } from "../input";
 import { ease, screenEntryDuration } from "../motion";
@@ -211,6 +213,7 @@ export function StoreInstallDialog({ game, onClose, onInstall }: { game: Game; o
               <p className="keyflow-intro" id={gameId}>{game.name}</p>
             </div>
           </header>
+          {externalStorePreview && <p className="keyflow-intro">{previewInstallNotice(locale())}</p>}
           {short && <p className="keyflow-error" role="alert">
             {t("There isn't enough free space in the chosen folder for this game. Choose a folder on another drive.")}
           </p>}

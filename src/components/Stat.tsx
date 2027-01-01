@@ -1,4 +1,6 @@
-import { t } from "../i18n";
+import { locale, t } from "../i18n";
+import { externalStorePreview } from "../asterApi";
+import { previewSpeedLabel } from "../mockPreviewMedia";
 import type { Achievements, InstallProgress } from "../types";
 import { installSizeStat, speedText, timeLeft } from "../util";
 
@@ -21,7 +23,8 @@ export function InstallStat({ install, total }: { install: InstallProgress; tota
   return (
     <>
       {shown && <Stat value={shown.value} label={shown.label} />}
-      {install.state === "downloading" && !!install.speed && <Stat value={speedText(install.speed)} label={left ? timeLeft(left) : t("Downloading")} />}
+      {install.state === "downloading" && externalStorePreview && <Stat value={Math.round(install.percent) + "%"} label={previewSpeedLabel(locale())} />}
+      {install.state === "downloading" && !externalStorePreview && !!install.speed && <Stat value={speedText(install.speed)} label={left ? timeLeft(left) : t("Downloading")} />}
     </>
   );
 }

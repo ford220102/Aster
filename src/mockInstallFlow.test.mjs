@@ -11,7 +11,7 @@ const method = (name, next, env) => {
 };
 const steam = { id: "steam:730", source: "steam", installed: false, sizeBytes: 40 * 1024 ** 3 };
 const ea = { id: "ea:123", source: "ea", installed: false };
-const env = { games: [steam, ea], catalog: [], settings: {}, location: {search: "?mockStores=1"}, wait: async () => {} };
+const env = { games: [steam, ea], catalog: [], settings: {}, location: {search: "?mockStores=1"}, wait: async () => {}, requireMockInstallAccount: () => {} };
 test("Steam preview opens installation options for a library game", async () => {
   const options = await method("storeInstallOptions", "installLocationSpace", env)(steam.id, "pl-PL");
   assert.ok(options.steamLibraries?.length >= 1);
@@ -29,4 +29,10 @@ test("Steam preview simulates progress without requiring a launcher", async () =
 test("EA installs never pretend to be native in preview", async () => {
   const options = method("storeInstallOptions", "installLocationSpace", env);
   await assert.rejects(() => options(ea.id,"pl-PL"));
+});
+
+test("preview account access is checked by both install entry points", async () => {
+  const blocked = {...env, requireMockInstallAccount: () => { throw new Error("Sign in required"); }};
+  await assert.rejects(() => method("storeInstallOptions", "installLocationSpace", blocked)(steam.id,"pl-PL"), /Sign in required/);
+  await assert.rejects(() => method("installGame", "cancelInstall", {...blocked, window: {}, installing: new Set(), emit: () => {}, setInterval: () => 1})(steam.id), /Sign in required/);
 });

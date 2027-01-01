@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { readFileSync } from "node:fs";
-import { createMockExternalStores, shouldPreviewStoreAccounts } from "./mockExternalStores.ts";
+import { createMockExternalStores, mockStoreCanInstall, mockInstallSignInMessage, shouldPreviewStoreAccounts } from "./mockExternalStores.ts";
 const games = [ {source:"ea",installed:true}, {source:"ea",installed:false}, {source:"ea",kind:"app",installed:true}, {source:"gog"}, {source:"epic"}, {source:"ubisoft"}, {source:"battlenet"}, {source:"amazon"} ];
 test("account simulation runs only in an explicitly opted-in non-native development page",()=>{
   assert.equal(shouldPreviewStoreAccounts(true,false,"?mockStores=1"),true);
@@ -40,4 +40,27 @@ test("Xbox preview skips native prerequisite notice but production still require
     await run("signin");assert.deepEqual(events,externalStorePreview?["signin","changed","sync","close"]:["note"]);
   }
   assert.match(source,/!externalStorePreview && copy\.disconnect === "steam" && !connected/);
+});
+
+test("interactive account preview uses current login rather than an immutable query flag", async () => {
+  const linked = new Set(); const accounts = createMockExternalStores(async()=>games, linked);
+  const query = "?mockStores=1&mockSignedOut=steam,gog,epic";
+  assert.equal(mockStoreCanInstall("steam",query,true,false,linked),false);
+  assert.equal(mockStoreCanInstall("steam",query,true,true,linked),true);
+  assert.equal(mockStoreCanInstall("steam",query,true,false,linked),false);
+  for(const provider of ["gog","epic","amazon"]){
+    assert.equal(mockStoreCanInstall(provider,query,true,false,linked),false);
+    await accounts.link(provider);
+    assert.equal(mockStoreCanInstall(provider,query,true,false,linked),true);
+    await accounts.disconnect(provider);
+    assert.equal(mockStoreCanInstall(provider,query,true,false,linked),false);
+  }
+  assert.equal(mockStoreCanInstall("gog","?mockSignedOut=gog",false,true,linked),false);
+  assert.equal(mockStoreCanInstall("gog","",false,false,linked),true);
+});
+
+test("preview account-required message is readable in Polish",()=>{
+  assert.match(mockInstallSignInMessage("steam","pl-PL",true),/Zaloguj się do Steam/);
+  assert.match(mockInstallSignInMessage("gog","en",true),/Sign in to GOG/);
+  assert.match(mockInstallSignInMessage("gog","pl",false),/Sign in to GOG/);
 });

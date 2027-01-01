@@ -1,5 +1,7 @@
 import firstRun from "./firstRun.json";
 import { skatePreviewArt, skatePreviewDetails } from "./mockSkateMedia";
+import { discoPreviewBytes, discoPreviewDetails, unverifiedPreviewDetails } from "./mockPreviewMedia";
+import { mockStoreCanInstall, mockInstallSignInMessage, previewLinkedStores, shouldPreviewStoreAccounts } from "./mockExternalStores";
 // Stand-in backend for developing the UI in a regular browser.
 import type { Api, ConnectedController, GameEvent, NearbyDevice } from "./api";
 import type { GameAssociation } from "./asterApi";
@@ -108,6 +110,8 @@ games.push({
 // Only the opt-in development preview has the two synthetic skate. entitlements.
 // This exercises the real choice of a separately licensed Steam edition, never an EA download.
 if (import.meta.env.DEV && typeof location !== "undefined" && new URLSearchParams(location.search).get("mockStores") === "1") {
+  games = games.map(game => game.source === "gog" && game.steamAppId === 632470
+    ? { ...game, sizeBytes: discoPreviewBytes, releaseDate: "2019-10-15" } : game);
   const sample = games.find(game => game.source === "ea");
   if (sample) {
     const skate = { ...sample, name: "skate.", art: skatePreviewArt, steamAppId: 3354750, installed: false,
@@ -310,6 +314,13 @@ let audio: AudioEndpoints = {
 };
 let running: Running[] = [];
 let steamKey = "";
+function requireMockInstallAccount(source: Source) {
+  const search = typeof location === "undefined" ? "" : location.search;
+  const preview = shouldPreviewStoreAccounts(import.meta.env.DEV, false, search);
+  if (!mockStoreCanInstall(source, search, preview, steamKey !== "", previewLinkedStores)) {
+    throw mockInstallSignInMessage(source, settings.language || navigator.language, preview);
+  }
+}
 let xboxTag: string | null = null;
 let autostart = false;
 /** As on the Ally: Xbox mode, Developer Mode off, so setup has the home app to offer. */
@@ -440,6 +451,11 @@ export const mockApi: Api = {
     if (import.meta.env.DEV && g?.steamAppId === 3354750 && new URLSearchParams(location.search).get("mockStores") === "1") {
       await wait(100);
       return skatePreviewDetails(settings.language || navigator.language);
+    }
+    if (import.meta.env.DEV && g && g.source !== "custom" && new URLSearchParams(location.search).get("mockStores") === "1") {
+      await wait(100);
+      if (g.steamAppId === 632470) return discoPreviewDetails(settings.language || navigator.language);
+      if (g.name !== "Celeste") return unverifiedPreviewDetails(settings.language || navigator.language);
     }
     if (g && g.source === "custom" && g.kind !== "app" && g.steamAppId) {
       // A game added from the PC: each field from the first catalog that has it (local_metadata.rs).
@@ -605,8 +621,7 @@ export const mockApi: Api = {
     await wait(350);
     const own = games.find((g) => g.id === id && (g.managedInstall || g.source === "steam") && !g.installed);
     if (!own) throw "Game not found — refresh the library";
-    const signedOut = new URLSearchParams(location.search).get("mockSignedOut")?.split(",") ?? [];
-    if (signedOut.includes(own.source)) throw `Sign in to ${own.source === "steam" ? "Steam" : own.source === "epic" ? "Epic Games" : own.source === "gog" ? "GOG" : "Amazon Games"} in Settings → Library → Accounts to install this game`;
+    requireMockInstallAccount(own.source);
     const base = language.split("-")[0];
     // The last folder used (Settings), as the real dialog suggests it; ?mockLowSpace: a full drive.
     const where = settings.aster?.installFolder ?? "C:\\Users\\Player\\AppData\\Local\\Aster\\Games";
@@ -668,8 +683,7 @@ export const mockApi: Api = {
     const own = games.find((g) => g.id === id && (g.managedInstall || g.source === "steam") && !g.installed);
     if (own) {
       // ?mockSignedOut=epic (or gog, amazon): the store account isn't signed in to Aster.
-      const signedOut = new URLSearchParams(location.search).get("mockSignedOut")?.split(",") ?? [];
-      if (signedOut.includes(own.source)) throw `Sign in to ${own.source === "steam" ? "Steam" : own.source === "epic" ? "Epic Games" : own.source === "gog" ? "GOG" : "Amazon Games"} in Settings → Library → Accounts to install this game`;
+      requireMockInstallAccount(own.source);
       (window as unknown as { __asterInstallChoice?: unknown }).__asterInstallChoice = options;
       installing.add(id);
       let percent = 0;
